@@ -1,0 +1,28 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function validImage() {
+      return request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
+
+    match /users/{userId}/profile/{fileName} {
+      allow read: if true;
+      allow write: if signedIn() && request.auth.uid == userId && validImage();
+    }
+
+    match /teams/{teamPath}/{remainingPath=**} {
+      allow read: if true;
+      allow write: if signedIn() &&
+        (
+          teamPath == "pending-" + request.auth.uid ||
+          firestore.get(/databases/(default)/documents/teams/$(teamPath)).data.ownerId == request.auth.uid
+        ) &&
+        validImage();
+    }
+  }
+}

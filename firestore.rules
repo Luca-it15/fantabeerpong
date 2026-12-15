@@ -1,0 +1,389 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isBootstrapAdmin() {
+      return signedIn() &&
+        request.auth.token.email != null &&
+        request.auth.token.email in [
+          "chiocchettiluca15@gmail.com",
+          "alessandraabbatantuono97@gmail.com"
+        ];
+    }
+
+    function currentUser() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function currentSecurityRole() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        ? (
+          "securityRole" in currentUser()
+            ? currentUser().securityRole
+            : ("role" in currentUser() ? currentUser().role : "user")
+        )
+        : null;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || currentSecurityRole() == "admin";
+    }
+
+    function isMarker() {
+      return currentSecurityRole() == "marker";
+    }
+
+    function canScoreMatches() {
+      return isAdmin() || isMarker();
+    }
+
+    function isSelf(userId) {
+      return signedIn() && request.auth.uid == userId;
+    }
+
+    function optionalUnchanged(field) {
+      return (
+        !(field in resource.data) &&
+        !(field in request.resource.data)
+      ) || (
+        field in resource.data &&
+        field in request.resource.data &&
+        request.resource.data[field] == resource.data[field]
+      );
+    }
+
+    function validSelfSecurityRoleUpdate() {
+      return optionalUnchanged("securityRole") || (
+        !("securityRole" in resource.data) &&
+        "securityRole" in request.resource.data &&
+        (
+          (
+            "role" in resource.data &&
+            resource.data.role in ["admin", "marker"] &&
+            request.resource.data.securityRole == resource.data.role
+          ) || (
+            (!("role" in resource.data) || resource.data.role == "player") &&
+            request.resource.data.securityRole == "user"
+          )
+        )
+      );
+    }
+
+    function validSelfLegacyRoleUpdate() {
+      return optionalUnchanged("role") || (
+        !("role" in resource.data) &&
+        "role" in request.resource.data &&
+        request.resource.data.role == "player"
+      );
+    }
+
+    function competitionExists(competitionId) {
+      return exists(/databases/$(database)/documents/competitions/$(competitionId));
+    }
+
+    function competitionFantasyOpen(competitionId) {
+      let competition = get(/databases/$(database)/documents/competitions/$(competitionId));
+      return competitionExists(competitionId) && (
+        competition.data.fantasyLockAt == null ||
+        (
+          "fantasyLockAtTimestamp" in competition.data &&
+          competition.data.fantasyLockAtTimestamp is timestamp &&
+          request.time < competition.data.fantasyLockAtTimestamp
+        )
+      );
+    }
+
+    function activeCompetitionId() {
+      return get(/databases/$(database)/documents/settings/main).data.activeCompetitionId;
+    }
+
+    function isActiveCompetition(competitionId) {
+      return competitionId == activeCompetitionId();
+    }
+
+    function validTeamStatus(status) {
+      return status in ["recruiting", "complete", "archived", "excluded"];
+    }
+
+    function validTeamMembers(data) {
+      return data.memberIds is list &&
+        data.memberIds.size() <= 2 &&
+        (
+          (data.status == "recruiting" && data.memberIds.size() == 1 && data.ownerId in data.memberIds) ||
+          (data.status == "complete" && data.memberIds.size() == 2 && data.ownerId in data.memberIds) ||
+          data.status in ["archived", "excluded"]
+        );
+    }
+
+    function teamOwner(teamId) {
+      return exists(/databases/$(database)/documents/teams/$(teamId)) &&
+        get(/databases/$(database)/documents/teams/$(teamId)).data.ownerId == request.auth.uid;
+    }
+
+    function teamMember(teamId) {
+      return exists(/databases/$(database)/documents/teams/$(teamId)) &&
+        get(/databases/$(database)/documents/teams/$(teamId)).data.memberIds is list &&
+        request.auth.uid in get(/databases/$(database)/documents/teams/$(teamId)).data.memberIds;
+    }
+
+    function canTeamOwnerReadJoinCandidate(userId) {
+      let joinRequestId = activeCompetitionId() + "_" + userId;
+      let joinRequest = get(/databases/$(database)/documents/teamJoinRequests/$(joinRequestId));
+      return signedIn() &&
+        exists(/databases/$(database)/documents/teamJoinRequests/$(joinRequestId)) &&
+        joinRequest.data.status == "pending" &&
+        joinRequest.data.requesterId == userId &&
+        joinRequest.data.ownerId == request.auth.uid &&
+        exists(/databases/$(database)/documents/teams/$(joinRequest.data.teamId)) &&
+        get(/databases/$(database)/documents/teams/$(joinRequest.data.teamId)).data.ownerId == request.auth.uid;
+    }
+
+    function matchParticipant(competitionId, matchId) {
+      let parentMatch = get(/databases/$(database)/documents/competitions/$(competitionId)/matches/$(matchId));
+      return signedIn() &&
+        exists(/databases/$(database)/documents/competitions/$(competitionId)/matches/$(matchId)) &&
+        parentMatch.data.homeTeamId is string &&
+        parentMatch.data.awayTeamId is string &&
+        exists(/databases/$(database)/documents/teams/$(parentMatch.data.homeTeamId)) &&
+        exists(/databases/$(database)/documents/teams/$(parentMatch.data.awayTeamId)) &&
+        (
+          teamMember(parentMatch.data.homeTeamId) ||
+          teamMember(parentMatch.data.awayTeamId)
+        );
+    }
+
+    function isOwnTeamJoinRequestId(requestId) {
+      return signedIn() &&
+        requestId == activeCompetitionId() + "_" + request.auth.uid;
+    }
+
+    match /settings/{document=**} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /players/{playerId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /teams/{teamId} {
+      allow read: if true;
+      allow create: if signedIn() &&
+        request.resource.data.id == teamId &&
+        request.resource.data.ownerId == request.auth.uid &&
+        request.resource.data.competitionId is string &&
+        isActiveCompetition(request.resource.data.competitionId) &&
+        request.resource.data.status == "recruiting" &&
+        request.resource.data.get("registrationStatus", "pending") == "pending" &&
+        request.resource.data.get("confirmedAt", null) == null &&
+        request.resource.data.get("confirmedBy", null) == null &&
+        request.resource.data.usedInCompetition == false &&
+        validTeamMembers(request.resource.data);
+      allow update: if (
+        request.resource.data.status == "excluded" && isAdmin()
+      ) || isAdmin() || (
+        signedIn() &&
+        optionalUnchanged("registrationStatus") &&
+        optionalUnchanged("confirmedAt") &&
+        optionalUnchanged("confirmedBy") &&
+        request.resource.data.status != "excluded" &&
+        resource.data.competitionId == request.resource.data.competitionId &&
+        resource.data.id == request.resource.data.id &&
+        validTeamStatus(request.resource.data.status) &&
+        validTeamMembers(request.resource.data) &&
+        (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds
+        )
+      );
+      allow delete: if isAdmin() || (
+        signedIn() &&
+        (
+          resource.data.ownerId == request.auth.uid ||
+          request.auth.uid in resource.data.memberIds
+        )
+      );
+    }
+
+    match /teamJoinRequests/{requestId} {
+      allow get: if isAdmin() || isOwnTeamJoinRequestId(requestId) || (
+        signedIn() &&
+        (resource.data.get("ownerId", "") == request.auth.uid || resource.data.get("requesterId", "") == request.auth.uid)
+      );
+      allow list: if isAdmin() || (
+        signedIn() &&
+        (resource.data.get("ownerId", "") == request.auth.uid || resource.data.get("requesterId", "") == request.auth.uid)
+      );
+      function validNewRequest() {
+        let data = request.resource.data;
+        let team = get(/databases/$(database)/documents/teams/$(data.teamId)).data;
+        return signedIn() && data.id == requestId &&
+          data.requesterId == request.auth.uid &&
+          requestId == data.competitionId + "_" + request.auth.uid &&
+          isActiveCompetition(data.competitionId) &&
+          data.status == "pending" && team.competitionId == data.competitionId &&
+          team.ownerId == data.ownerId && team.status == "recruiting";
+      }
+      allow create: if validNewRequest();
+      allow update: if isAdmin() || (
+        signedIn() && resource.data.status == "pending" &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["status", "resolvedAt"]) &&
+        (
+          (resource.data.requesterId == request.auth.uid && request.resource.data.status == "cancelled") ||
+          (resource.data.ownerId == request.auth.uid && request.resource.data.status in ["accepted", "rejected", "expired"])
+        )
+      ) || (
+        resource.data.status != "pending" &&
+        resource.data.requesterId == request.auth.uid && validNewRequest()
+      );
+      allow delete: if false;
+    }
+
+    match /teamMemberships/{membershipId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow create: if isAdmin() || (
+        signedIn() &&
+        request.resource.data.id == membershipId &&
+        (
+          request.resource.data.userId == request.auth.uid ||
+          teamOwner(request.resource.data.teamId)
+        )
+      );
+      allow update: if isAdmin() || (
+        signedIn() &&
+        request.resource.data.id == resource.data.id &&
+        request.resource.data.userId == resource.data.userId &&
+        request.resource.data.teamId == resource.data.teamId &&
+        (
+          resource.data.userId == request.auth.uid ||
+          teamOwner(resource.data.teamId) ||
+          teamMember(resource.data.teamId)
+        )
+      );
+      allow delete: if false;
+    }
+
+    match /legacyPlayerLinkRequests/{requestId} {
+      allow read: if isAdmin() || (signedIn() && resource.data.requesterUserId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /publicProfiles/{userId} {
+      allow read: if true;
+      allow create, update: if isSelf(userId) &&
+        request.resource.data.uid == userId &&
+        request.resource.data.participationType in ["player", "viewer"];
+      allow delete: if false;
+    }
+
+    match /statEvents/{eventId} {
+      allow read: if isAdmin() || isMarker() || (
+        signedIn() && resource.data.userId == request.auth.uid
+      );
+      allow write: if false;
+    }
+
+    match /hallOfFame/{snapshotId} {
+      allow read: if true;
+      allow create: if isAdmin();
+      allow update, delete: if false;
+    }
+
+    match /competitions/{competitionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+
+      match /matches/{matchId} {
+        allow read: if true;
+        allow write: if canScoreMatches();
+
+        match /resultProposals/{proposalId} {
+          allow read: if matchParticipant(competitionId, matchId) || canScoreMatches();
+          allow write: if false;
+        }
+
+        match /resultHistory/{historyId} {
+          allow read: if matchParticipant(competitionId, matchId) || canScoreMatches();
+          allow write: if false;
+        }
+      }
+
+      match /fantasyTeams/{userId} {
+        allow read: if true;
+        allow create, update: if isAdmin() || (
+          isSelf(userId) &&
+          request.resource.data.ownerId == userId &&
+          competitionFantasyOpen(competitionId)
+        );
+        allow delete: if isAdmin() || (isSelf(userId) && competitionFantasyOpen(competitionId));
+      }
+
+      match /teamNames/{safeNameKey} {
+        allow read: if true;
+        allow create: if signedIn() &&
+          isActiveCompetition(competitionId) &&
+          request.resource.data.competitionId == competitionId &&
+          existsAfter(/databases/$(database)/documents/teams/$(request.resource.data.teamId)) &&
+          getAfter(/databases/$(database)/documents/teams/$(request.resource.data.teamId)).data.ownerId == request.auth.uid &&
+          getAfter(/databases/$(database)/documents/teams/$(request.resource.data.teamId)).data.nameNormalized == request.resource.data.nameNormalized;
+        allow delete: if isAdmin() || (
+          signedIn() &&
+          (
+            teamOwner(resource.data.teamId) ||
+            teamMember(resource.data.teamId)
+          )
+        );
+        allow update: if false;
+      }
+    }
+
+    match /users/{userId} {
+      allow read: if isAdmin() || isSelf(userId) || canTeamOwnerReadJoinCandidate(userId);
+      allow create: if isSelf(userId) &&
+        request.resource.data.uid == userId &&
+        request.resource.data.email == request.auth.token.email &&
+        (
+          request.resource.data.securityRole == "user" ||
+          (isBootstrapAdmin() && request.resource.data.securityRole == "admin")
+        );
+      allow update: if isAdmin() || (
+        isSelf(userId) &&
+        validSelfSecurityRoleUpdate() &&
+        validSelfLegacyRoleUpdate() &&
+        optionalUnchanged("stats") &&
+        optionalUnchanged("activeTeamId") &&
+        optionalUnchanged("linkedLegacyPlayerId") &&
+        request.resource.data.email == request.auth.token.email
+      ) || (
+        signedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(["activeTeamId", "updatedAt"]) &&
+        (
+          (
+            request.resource.data.activeTeamId is string &&
+            existsAfter(/databases/$(database)/documents/teams/$(request.resource.data.activeTeamId)) &&
+            getAfter(/databases/$(database)/documents/teams/$(request.resource.data.activeTeamId)).data.ownerId == request.auth.uid &&
+            userId in getAfter(/databases/$(database)/documents/teams/$(request.resource.data.activeTeamId)).data.memberIds
+          ) ||
+          (
+            request.resource.data.activeTeamId == null &&
+            resource.data.activeTeamId is string &&
+            (
+              teamOwner(resource.data.activeTeamId) ||
+              teamMember(resource.data.activeTeamId)
+            )
+          )
+        )
+      );
+      allow delete: if false;
+
+      match /notifications/{notificationId} {
+        allow read: if isSelf(userId) || isAdmin();
+        allow write: if false;
+      }
+    }
+  }
+}

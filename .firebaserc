@@ -1,0 +1,7 @@
+{
+  "projects": {
+    "default": "fantabeerpong",
+    "production": "fantabeerpong",
+    "staging": "fantabeerpong-staging"
+  }
+}
