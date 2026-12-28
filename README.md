@@ -10,10 +10,18 @@
   <a href="#dentro-lapp">Dentro l’app</a> ·
   <a href="#torneo-e-tavoli-in-diretta">Torneo</a> ·
   <a href="CONTRIBUTING.md">Contribuisci</a> ·
-  <a href="ORIGINI.md">Origini</a>
+  <a href="#le-origini-del-fanta-beer-pong">Origini</a>
 </p>
 
 Iscrivi la tua coppia, segui le partite e schiera cinque squadre reali nella tua formazione Fanta. Ogni risultato del torneo alimenta la classifica fantasy.
+
+## Le origini del Fanta Beer Pong
+
+Una sera eravamo a cena in un ristorante di Siena. Eravamo lì per accompagnare un nostro amico in trasferta e, tra un piatto e l’altro, abbiamo cominciato a parlare del torneo di beer pong che si sarebbe tenuto al **Caffe de la paix**. Ci siamo chiesti come renderlo più coinvolgente, anche per chi quella sera avrebbe seguito le partite da bordo tavolo.
+
+E se ognuno potesse scegliere le sue squadre preferite e seguirle per tutto il torneo? Da quella domanda è venuta fuori l’idea del **Fanta Beer Pong**. A tavola abbiamo immaginato una formazione composta da squadre vere, un capitano e una classifica che cambiasse con i risultati delle partite. Così ogni incontro poteva contare anche per chi, in quel momento, aveva già posato la pallina.
+
+L’idea è nata a cena, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco nella sua formula fantasy.
 
 ## Dentro l’app
 
@@ -64,4 +72,4 @@ Per avviare o distribuire l'app completa servono anche i file di integrazione e 
 
 ## Contributi, origini e licenza
 
-La [guida ai contributi](CONTRIBUTING.md) spiega come usare issue, fork e pull request. Il documento [Origini](ORIGINI.md) racconta l’attribuzione del gioco al Caffe de la paix. Il codice è disponibile secondo la [licenza per uso non commerciale](LICENSE).
+La [guida ai contributi](CONTRIBUTING.md) spiega come usare issue, fork e pull request. Il codice è disponibile secondo la [licenza per uso non commerciale](LICENSE).
