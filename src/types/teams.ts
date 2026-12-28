@@ -9,6 +9,7 @@ export interface TeamMemberSnapshot {
 }
 
 export interface TeamRegistration {
+  motto?: string;
   registrationStatus?: "pending" | "confirmed";
   confirmedBy?: string | null;
   confirmedAt?: unknown;

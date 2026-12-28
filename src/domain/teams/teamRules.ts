@@ -74,18 +74,17 @@ export function getTeamAfterMemberLeaves(
   };
 }
 
-export function getEligibleCompetitionTeams<T extends Pick<PlayerTeam, "competitionId" | "memberIds" | "memberSnapshots" | "status" | "registrationStatus">>(
+// Registration counts immediately. Tournament admission also requires confirmation.
+export function isRegistration(team: Pick<Team, "competitionId" | "status">, competitionId: string | null) {
+  return !!competitionId && team.competitionId === competitionId
+    && (team.status === "complete" || team.status === "recruiting");
+}
+
+export function getEligibleCompetitionTeams<T extends Pick<Team, "competitionId" | "status" | "registrationStatus">>(
   teams: T[],
   competitionId: string
 ) {
-  return teams.filter((team) => (
-    team.competitionId === competitionId
-    && team.status === "complete"
-    && team.registrationStatus === "confirmed"
-    && team.memberIds.length === 2
-    && team.memberSnapshots.length === 2
-    && team.memberSnapshots.every((member) => Boolean(member.userId))
-  ));
+  return teams.filter(team => isRegistration(team, competitionId) && team.registrationStatus === "confirmed");
 }
 
 type ExclusionReason =
@@ -114,17 +113,6 @@ export function canExcludeTeam(input: {
     return { allowed: false, reason: "team/already-unavailable" };
   }
   return { allowed: true, reason: null };
-}
-
-export function getEligibleTournamentTeams(teams: Team[], competitionId: string) {
-  return teams.filter((team) => (
-    team.competitionId === competitionId
-    && team.status === "complete"
-    && team.registrationStatus === "confirmed"
-    && team.memberIds?.length === 2
-    && team.memberSnapshots?.length === 2
-    && team.memberSnapshots.every((member) => Boolean(member.userId))
-  ));
 }
 
 export function buildTeamExclusionPlan(input: {

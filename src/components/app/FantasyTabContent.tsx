@@ -1,3 +1,5 @@
+import { useRef, useState } from "react";
+import { FANTASY_SCORING_RULES } from "../../utils/scoring";
 import {
   canOpenFantasyStep,
   getFantasySaveStatus,
@@ -21,7 +23,7 @@ type FantasyTabContentProps = {
   onStepChange: (step: FantasyWizardStep) => void;
   onToggleFantasyPick: (teamId: string) => void;
   onCaptainChange: (teamId: string) => void;
-  onSaveFantasyTeam: () => void;
+  onSaveFantasyTeam: () => Promise<boolean | undefined>;
   onDeleteFantasyTeam?: () => void;
   teamRosterText: (team: Team) => string;
 };
@@ -59,6 +61,11 @@ export function FantasyTabContent({
   onDeleteFantasyTeam,
   teamRosterText
 }: FantasyTabContentProps) {
+  const panel = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
+  const [query, setQuery] = useState("");
+  const [onlyPicked, setOnlyPicked] = useState(false);
   if (!competition) {
     return (
       <div className="glass-card">
@@ -108,9 +115,27 @@ export function FantasyTabContent({
     return hasSavedRoster && !hasUnsavedChanges;
   };
 
+  function focusPanel() {
+    requestAnimationFrame(() => {
+      panel.current?.querySelector("h2")?.focus({ preventScroll: true });
+      panel.current?.scrollIntoView({ block: "start" });
+    });
+  }
+
+  async function saveTeam() {
+    if (await onSaveFantasyTeam()) {
+      setEditing(false);
+      setJustSaved(true);
+      focusPanel();
+    }
+  }
+
   const goToStep = (step: FantasyWizardStep) => {
     if (canOpenFantasyStep(step, selectedTeamIds, requiredCount, captainTeamId)) {
+      setQuery("");
+      setOnlyPicked(false);
       onStepChange(step);
+      focusPanel();
     }
   };
 
@@ -126,272 +151,145 @@ export function FantasyTabContent({
         captainTeamId
       ))?.id ?? "teams";
 
+  const term = query.trim().toLocaleLowerCase("it");
+  const visible = competitionTeams.filter(team =>
+    (!onlyPicked || selectedTeamIds.includes(team.id))
+    && `${team.name} ${teamRosterText(team)}`.toLocaleLowerCase("it").includes(term)
+  );
+  const saving = busyAction === "save-fantasy";
+  const summary = hasSavedRoster && !hasUnsavedChanges && captainComplete && !saving && (!editing || lockClosed);
+  const choosing = !summary && effectiveStep === "teams";
+  const appointing = !summary && effectiveStep === "captain";
+  const title = summary ? "La mia squadra Fanta" : choosing ? `Scegli ${requiredCount} squadre` : appointing
+    ? "Nomina il capitano" : "Conferma la formazione";
+  const multiplier = FANTASY_SCORING_RULES.captainFinalMultiplier;
+
+  function teamInfo(team: Team) {
+    return <>
+      <span className="draft-crest" aria-hidden="true">
+        {team.imageUrl ? <img src={team.imageUrl} alt="" loading="lazy" /> : team.name.slice(0, 2).toLocaleUpperCase("it")}
+      </span>
+      <span className="draft-info">
+        <strong>{team.name}</strong>
+        <small>{teamRosterText(team)}</small>
+        {team.status === "recruiting" && <em>In attesa del secondo giocatore</em>}
+      </span>
+    </>;
+  }
+
   return (
-    <div className="glass-card fantasy-wizard">
-      <div className="glass-card-header fantasy-wizard-header">
-        <div>
-          <p className="eyebrow">Fantasy Beer Pong</p>
-          <h2>Costruisci la tua squadra</h2>
-          <p>Scegli {requiredCount} squadre, nomina il capitano e conferma il roster.</p>
+    <div className="glass-card fantasy-wizard" ref={panel}>
+      {!summary && <nav className="draft-steps" aria-label="Creazione squadra Fanta">
+        {wizardSteps.map(({id, shortLabel}, index) => (
+          <button key={id} type="button" aria-current={effectiveStep === id ? "step" : undefined}
+            disabled={isMutating || !canOpenFantasyStep(id, selectedTeamIds, requiredCount, captainTeamId)}
+            onClick={() => goToStep(id)}>
+            <span className="sr-only">Fase {index + 1} di 3 </span>
+            <b aria-hidden="true">{stepIsComplete(id) ? "✓" : index + 1}</b>{shortLabel}
+          </button>
+        ))}
+      </nav>}
+      <header className="draft-heading">
+        <h2 tabIndex={-1}>{title}</h2>
+        <span>{lockClosed ? "Mercato chiuso" : "Mercato aperto"}</span>
+      </header>
+      {lockClosed && <p role="status">Il mercato è chiuso. Puoi consultare la squadra, ma non modificarla.</p>}
+      {summary ? <p className="draft-saved" role="status">
+        <span aria-hidden="true">✓ </span>{justSaved ? "Squadra Fanta salvata con successo!" : "Formazione salvata"}
+      </p> : <p className={hasSavedRoster || hasUnsavedChanges ? "draft-status" : "sr-only"} role="status">
+        {saving ? "Salvataggio in corso…" : hasSavedRoster && !hasUnsavedChanges && !captainComplete
+          ? "Formazione incompleta. Una o più squadre non sono più disponibili."
+          : draftStatus}
+      </p>}
+      {choosing ? <>
+        <div className="draft-filter">
+          <input type="search" aria-label="Cerca squadra o giocatore" placeholder="Cerca squadra o giocatore"
+            value={query} onChange={event => setQuery(event.target.value)} />
+          <div>
+            <button type="button" aria-pressed={!onlyPicked} onClick={() => setOnlyPicked(false)}>
+              Tutte · {competitionTeams.length}
+            </button>
+            <button type="button" aria-pressed={onlyPicked} onClick={() => setOnlyPicked(true)}>
+              Scelte · {selectedCount}
+            </button>
+          </div>
         </div>
-        <span className={`fantasy-market-badge ${lockClosed ? "is-closed" : "is-open"}`}>
-          {lockClosed ? "Mercato chiuso" : "Mercato aperto"}
-        </span>
-      </div>
-
-      <nav className="fantasy-stepper" aria-label="Creazione squadra Fanta">
-        <ol>
-          {wizardSteps.map((step, index) => {
-            const isCurrent = effectiveStep === step.id;
-            const isComplete = stepIsComplete(step.id);
-            const canOpen = canOpenFantasyStep(
-              step.id,
-              selectedTeamIds,
-              requiredCount,
-              captainTeamId
-            );
-            const stepNumber = index + 1;
-            const stepAriaLabel = isCurrent
-              ? `Fase ${stepNumber} corrente: ${step.shortLabel}`
-              : !canOpen
-                ? `Fase ${stepNumber} non disponibile: ${step.shortLabel}`
-                : isComplete
-                  ? `Torna alla fase ${stepNumber}: ${step.shortLabel}`
-                  : `Vai alla fase ${stepNumber}: ${step.shortLabel}`;
-
-            return (
-              <li
-                className={`${isCurrent ? "is-current" : ""} ${isComplete ? "is-complete" : ""}`}
-                key={step.id}
-              >
-                <button
-                  aria-label={stepAriaLabel}
-                  aria-current={isCurrent ? "step" : undefined}
-                  disabled={!canOpen}
-                  onClick={() => goToStep(step.id)}
-                  type="button"
-                >
-                  <span className="fantasy-step-number" aria-hidden="true">
-                    {isComplete ? "\u2713" : index + 1}
-                  </span>
-                  <span>
-                    <small>Fase {stepNumber} di 3</small>
-                    <strong>{step.shortLabel}</strong>
-                  </span>
-                </button>
-              </li>
-            );
+        {competitionTeams.length < requiredCount &&
+          <p>Servono almeno {requiredCount} squadre confermate per completare la formazione.</p>}
+        {visible.length === 0 && <p role="status">{term ? "Nessun risultato per questa ricerca."
+          : onlyPicked ? "Non hai ancora scelto squadre." : "Nessuna squadra disponibile."}</p>}
+        <div className="draft-grid">
+          {visible.map(team => {
+            const selected = selectedTeamIds.includes(team.id);
+            return <button type="button" key={team.id} className="draft-row" aria-pressed={selected}
+              disabled={lockClosed || isMutating || (!selected && selectedCount >= requiredCount)}
+              onClick={() => onToggleFantasyPick(team.id)}>
+              {teamInfo(team)}
+              <span className="fantasy-pick-state">
+                {selected ? <><span aria-hidden="true">✓</span>Selezionata</> : <span aria-hidden="true">+</span>}
+              </span>
+            </button>;
           })}
-        </ol>
-      </nav>
-
-      <div className="fantasy-draft-status" aria-live="polite" role="status">
-        <span>Stato squadra</span>
-        <strong>{draftStatus}</strong>
-      </div>
-
-      {lockClosed && (
-        <div className="fantasy-readonly-notice" role="status">
-          Il mercato è chiuso. Puoi consultare la squadra, ma non modificarla.
         </div>
-      )}
-
-      {effectiveStep === "teams" && (
-        <section className="fantasy-step-panel" aria-labelledby="fantasy-teams-title">
-          <div className="fantasy-step-heading">
-            <div>
-              <p className="eyebrow">Fase 1 di 3</p>
-              <h3 id="fantasy-teams-title">Scegli le squadre</h3>
-              <p>Seleziona esattamente {requiredCount} squadre per continuare.</p>
+        <div className="draft-dock">
+          <div aria-live="polite">
+            <div className="draft-cups" aria-hidden="true">
+              {Array.from({ length: requiredCount }, (_, index) =>
+                <i className={index < selectedCount ? "filled" : ""} key={index} />)}
             </div>
-            <strong className={teamsComplete ? "is-complete" : ""}>
-              {selectedCount}/{requiredCount}
-            </strong>
+            <strong>{selectedCount} di {requiredCount} scelte</strong>
           </div>
-
-          <div className="pick-grid fantasy-team-grid">
-            {competitionTeams.map((team) => {
-              const selected = selectedTeamIds.includes(team.id);
-              const selectionFull = selectedCount >= requiredCount;
-              const disabled = lockClosed || isMutating || (!selected && selectionFull);
-
-              return (
-                <button
-                  aria-pressed={selected}
-                  className={`pick-card fantasy-team-card ${selected ? "selected" : ""}`}
-                  disabled={disabled}
-                  key={team.id}
-                  onClick={() => onToggleFantasyPick(team.id)}
-                  type="button"
-                >
-                  <div className="pick-main">
-                    <div className="pick-info">
-                      <h4>{team.name}</h4>
-                      <p>{teamRosterText(team)}</p>
-                    </div>
-                    <span className="fantasy-pick-state">
-                      {selected ? (
-                        <>
-                          <span aria-hidden="true">{"\u2713"}</span>
-                          Selezionata
-                        </>
-                      ) : "Seleziona"}
-                    </span>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="fantasy-step-actions">
-            <span>
-              {teamsComplete
-                ? "Scelta completata: ora nomina il capitano."
-                : `Mancano ${Math.max(0, requiredCount - selectedCount)} squadre.`}
-            </span>
-            <button
-              className="btn-primary"
-              disabled={!teamsComplete}
-              onClick={() => goToStep("captain")}
-              type="button"
-            >
-              Continua
-            </button>
-          </div>
-        </section>
-      )}
-
-      {effectiveStep === "captain" && (
-        <section className="fantasy-step-panel" aria-labelledby="fantasy-captain-title">
-          <div className="fantasy-step-heading">
-            <div>
-              <p className="eyebrow">Fase 2 di 3</p>
-              <h3 id="fantasy-captain-title">Nomina il capitano</h3>
-              <p>Il capitano sarà la squadra di riferimento del tuo roster.</p>
-            </div>
-          </div>
-
-          <fieldset className="fantasy-captain-fieldset">
+          <button className="btn-primary" type="button" disabled={!teamsComplete || isMutating}
+            onClick={() => goToStep("captain")}>Continua →</button>
+        </div>
+      </> : <>
+        {appointing ? <>
+          <p>La squadra capitano vale <strong>×{multiplier}</strong> nella fase finale.</p>
+          <fieldset className="draft-list">
             <legend className="sr-only">Scegli la squadra capitano</legend>
-            <div className="fantasy-captain-grid">
-            {selectedFantasyTeams.map((team) => {
-              const isCaptain = team.id === captainTeamId;
-
-              return (
-                <label
-                  className={`captain-row fantasy-captain-card ${isCaptain ? "is-captain" : ""}`}
-                  key={team.id}
-                >
-                  <input
-                    checked={isCaptain}
-                    disabled={lockClosed || isMutating}
-                    name="fantasy-captain"
-                    onChange={() => onCaptainChange(team.id)}
-                    type="radio"
-                    value={team.id}
-                  />
-                  <div className="pick-info">
-                    <h4>{team.name}</h4>
-                    <p>{teamRosterText(team)}</p>
-                  </div>
-                  <span className="captain-badge">
-                    <span aria-hidden="true">{isCaptain ? "\u2605" : "\u2606"}</span>
-                    {isCaptain ? "Capitano" : "Scegli"}
-                  </span>
-                </label>
-              );
-            })}
-            </div>
+            {selectedFantasyTeams.map(team => (
+              <label key={team.id} className={team.id === captainTeamId ? "draft-row is-captain" : "draft-row"}>
+                <input type="radio" name="fantasy-captain" value={team.id} checked={team.id === captainTeamId}
+                  disabled={lockClosed || isMutating} onChange={() => onCaptainChange(team.id)} />
+                {teamInfo(team)}
+                {team.id === captainTeamId && <strong className="draft-star">★ ×{multiplier}</strong>}
+              </label>
+            ))}
           </fieldset>
-
-          <div className="fantasy-step-actions">
-            <button
-              className="btn-ghost"
-              onClick={() => goToStep("teams")}
-              type="button"
-            >
-              Indietro
-            </button>
-            <button
-              className="btn-primary"
-              disabled={!captainComplete}
-              onClick={() => goToStep("confirm")}
-              type="button"
-            >
-              Continua
-            </button>
-          </div>
-        </section>
-      )}
-
-      {effectiveStep === "confirm" && (
-        <section className="fantasy-step-panel" aria-labelledby="fantasy-confirm-title">
-          <div className="fantasy-step-heading">
-            <div>
-              <p className="eyebrow">Fase 3 di 3</p>
-              <h3 id="fantasy-confirm-title">Controlla e conferma</h3>
-              <p>Verifica il roster prima di salvarlo.</p>
-            </div>
-          </div>
-
-          <ul className="fantasy-summary-list">
-            {selectedFantasyTeams.map((team) => {
-              const isCaptain = team.id === captainTeamId;
-
-              return (
-                <li className={`fantasy-summary-row ${isCaptain ? "is-captain" : ""}`} key={team.id}>
-                  <div className="pick-info">
-                    <h4>{team.name}</h4>
-                    <p>{teamRosterText(team)}</p>
-                  </div>
-                  {isCaptain && (
-                    <span className="captain-badge">
-                      <span aria-hidden="true">{"\u2605"}</span> Capitano
-                    </span>
-                  )}
-                </li>
-              );
-            })}
+        </> : <>
+          <ul className="draft-list">
+            {selectedFantasyTeams.map(team => (
+              <li className={team.id === captainTeamId ? "draft-row is-captain" : "draft-row"} key={team.id}>
+                {teamInfo(team)}
+                {team.id === captainTeamId && <strong className="draft-star">★ Capitano</strong>}
+              </li>
+            ))}
           </ul>
-
-          <div className="fantasy-confirm-status">
-            <div>
-              <span>Stato mercato</span>
-              <strong>{lockClosed ? "Chiuso · sola lettura" : "Aperto · modifiche consentite"}</strong>
-            </div>
-          </div>
-
-          <div className="fantasy-step-actions fantasy-confirm-actions">
-            <button
-              className="btn-ghost"
-              onClick={() => goToStep("captain")}
-              type="button"
-            >
-              Indietro
-            </button>
-            <div className="fantasy-final-buttons">
-              {showDelete && (
-                <button
-                  className="btn-danger"
-                  disabled={lockClosed || isMutating}
-                  onClick={onDeleteFantasyTeam}
-                  type="button"
-                >
-                  Cancellati dal Fanta
-                </button>
-              )}
-              <button
-                className="btn-primary"
-                disabled={saveDisabled}
-                onClick={onSaveFantasyTeam}
-                type="button"
-              >
-                {busyAction === "save-fantasy" ? "Salvataggio…" : "Salva squadra"}
-              </button>
-            </div>
-          </div>
-        </section>
-      )}
+          {selectedFantasyTeams.some(team => team.status === "recruiting") &&
+            <p>Le squadre confermate partecipano anche se il secondo giocatore non si è ancora registrato.</p>}
+        </>}
+        {summary ? !lockClosed && (
+          <button type="button" className="btn-primary" disabled={isMutating} onClick={() => {
+            setEditing(true);
+            setJustSaved(false);
+            goToStep("teams");
+          }}>Modifica squadra</button>
+        ) : <div className="draft-actions">
+          <button className="btn-ghost" type="button" disabled={isMutating} onClick={() => goToStep(appointing ? "teams" : "captain")}>Indietro</button>
+          {appointing ? <button className="btn-primary" type="button" disabled={!captainComplete || isMutating}
+            onClick={() => goToStep("confirm")}>Continua →</button>
+            : editing && !hasUnsavedChanges && !saving && hasSavedRoster ?
+              <button className="btn-primary" type="button" onClick={() => {
+                setEditing(false);
+                focusPanel();
+              }}>Torna alla squadra</button>
+            : <button className="btn-primary" type="button" disabled={saveDisabled} onClick={saveTeam}>
+              {busyAction === "save-fantasy" ? "Salvataggio…" : "Salva squadra"}
+            </button>}
+        </div>}
+        {!appointing && showDelete && !lockClosed && <button className="draft-delete" type="button"
+          disabled={isMutating} onClick={onDeleteFantasyTeam}>Cancellati dal Fanta</button>}
+      </>}
     </div>
   );
 }

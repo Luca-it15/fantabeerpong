@@ -1,11 +1,5 @@
-import type { AppUser, Match, Team } from "../../types/domain";
-import type {
-  MatchNotification,
-  MatchResultHistory,
-  MatchResultProposal,
-  MatchWithResultState,
-  MyMatchRow
-} from "../../types/matchResults";
+import type { AppUser, Match, Team, TournamentSettings } from "../../types/domain";
+import type { MyMatchRow } from "../../types/matchResults";
 
 type AuthUser = { uid: string } | null | undefined;
 type Profile = Pick<AppUser, "uid" | "participationType" | "linkedLegacyPlayerId">;
@@ -14,7 +8,7 @@ type TeamForMembership = Pick<
   "id" | "status" | "memberIds" | "memberSnapshots" | "playerIds"
 >;
 
-function userBelongsToTeam(
+export function userBelongsToTeam(
   userId: string,
   linkedLegacyPlayerId: string | null | undefined,
   team: TeamForMembership
@@ -35,130 +29,56 @@ function userBelongsToTeam(
     ));
 }
 
+function isTeamMatch(match: Match, teamId: string) {
+  if (match.status === "bye") return false;
+  if (match.stage === "shotout" && !match.awayTeamId) return match.homeTeamId === teamId;
+  return Boolean(match.homeTeamId && match.awayTeamId)
+    && (match.homeTeamId === teamId || match.awayTeamId === teamId);
+}
+
 export function canShowMyMatchesTab(
   user: AuthUser,
   profile: Profile | null | undefined,
   team: TeamForMembership | null | undefined,
-  calendar: readonly Match[]
+  calendar: readonly Match[],
+  hasQualification = false
 ): boolean {
   if (
     !user
     || !profile
     || profile.participationType !== "player"
     || !team
-    || team.status !== "complete"
+    || (team.status !== "complete" && team.status !== "recruiting")
     || !userBelongsToTeam(user.uid, profile.linkedLegacyPlayerId, team)
   ) {
     return false;
   }
 
-  return calendar.some((match) => (
-    Boolean(match.homeTeamId)
-    && Boolean(match.awayTeamId)
-    && (match.homeTeamId === team.id || match.awayTeamId === team.id)
-  ));
+  return hasQualification || calendar.some((match) => isTeamMatch(match, team.id));
 }
 
-export type BuildMyMatchRowsInput = {
-  matches: readonly MatchWithResultState[];
-  proposals: readonly MatchResultProposal[];
-  history: readonly MatchResultHistory[];
-  notifications: readonly MatchNotification[];
-  teamId: string;
-  currentUserId: string;
-  liveMatchIds?: ReadonlySet<string>;
-};
-
-function sortNewestFirst<T>(items: T[], getDate: (item: T) => string): T[] {
-  return items.sort((left, right) => getDate(right).localeCompare(getDate(left)));
-}
-
-export function buildMyMatchRows({
-  matches,
-  proposals,
-  history,
-  notifications,
-  teamId,
-  currentUserId,
-  liveMatchIds
-}: BuildMyMatchRowsInput): MyMatchRow[] {
+export function buildMyMatchRows(matches: readonly Match[], teamId: string | undefined, liveIds: ReadonlySet<string>): MyMatchRow[] {
+  if (!teamId) return [];
   return matches
-    .filter((match) => (
-      Boolean(match.homeTeamId)
-      && Boolean(match.awayTeamId)
-      && (match.homeTeamId === teamId || match.awayTeamId === teamId)
-    ))
-    .map((match): MyMatchRow => {
-      const matchProposals = proposals.filter((proposal) => (
-        proposal.matchId === match.id
-        && proposal.homeTeamId === match.homeTeamId
-        && proposal.awayTeamId === match.awayTeamId
-      ));
-      const activeProposal = match.activeResultProposalId
-        ? matchProposals.find((proposal) => (
-          proposal.id === match.activeResultProposalId
-          && proposal.status === "pending"
-        )) ?? null
-        : null;
-      const isOfficial = match.status === "completed";
-      const isOpponentProposal = Boolean(
-        activeProposal
-        && activeProposal.proposerTeamId !== teamId
-        && activeProposal.proposerUserId !== currentUserId
-      );
-      const filter = isOfficial
-        ? "completed"
-        : isOpponentProposal
-          ? "approve"
-          : "play";
-      const state = isOfficial
-        ? "completed"
-        : isOpponentProposal
-          ? "approval-required"
-          : activeProposal?.proposerTeamId === teamId
-            ? "waiting-opponent"
-            : "proposable";
-      const canApprove = filter === "approve" && activeProposal?.status === "pending";
-      const proposalHistory = sortNewestFirst(
-        matchProposals.filter((proposal) => proposal.status !== "pending"),
-        (proposal) => proposal.resolvedAt ?? proposal.createdAt
-      );
-
-      return {
-        match,
-        teamId,
-        opponentTeamId: match.homeTeamId === teamId
-          ? match.awayTeamId!
-          : match.homeTeamId!,
-        opponentTeamName: match.homeTeamId === teamId
-          ? match.awayTeamName
-          : match.homeTeamName,
-        filter,
-        state,
-        activeProposal,
-        proposalHistory,
-        rejectedHistory: proposalHistory.filter(
-          (proposal) => proposal.status === "rejected"
-        ),
-        resultHistory: sortNewestFirst(
-          history.filter((entry) => entry.matchId === match.id),
-          (entry) => entry.changedAt
-        ),
-        notifications: sortNewestFirst(
-          notifications.filter((item) => item.matchId === match.id),
-          (item) => item.createdAt
-        ),
-        canPropose: !isOfficial && !activeProposal && (liveMatchIds?.has(match.id) ?? true),
-        canApprove,
-        canReject: canApprove
-      };
-    });
+    .filter(match => isTeamMatch(match, teamId))
+    .map(match => ({
+      match, teamId,
+      state: match.status === "completed" ? "completed" : liveIds.has(match.id) ? "live" : "scheduled"
+    }));
 }
 
-export function countPendingApprovals(rows: readonly MyMatchRow[]): number {
-  return rows.filter((row) => (
-    row.filter === "approve"
-    && row.canApprove
-    && row.activeProposal?.status === "pending"
-  )).length;
+type QualificationSettings = Pick<TournamentSettings, "format" | "doubleQualification" | "doubleShootout" |
+  "shootoutAttempts" | "qualificationScores" | "leagueDraws">;
+
+export function personalQualification(settings: QualificationSettings | null | undefined, teamId?: string) {
+  if (!settings || !teamId) return null;
+  if (settings.doubleQualification || settings.doubleShootout) {
+    const { first, second } = settings.shootoutAttempts?.[teamId] ?? {};
+    return {
+      first, second,
+      total: first != null && second != null ? first + second : undefined,
+      draw: settings.doubleQualification ? settings.leagueDraws?.[teamId] : undefined
+    };
+  }
+  return settings.format === "groups" ? { total: settings.qualificationScores[teamId] } : null;
 }

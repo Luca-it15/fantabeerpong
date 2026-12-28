@@ -5,7 +5,32 @@ import {
   normalizeTeamData
 } from "./tournamentMappers";
 
+import { getScheduleSummary } from "../../utils/tournament";
+
 describe("normalizeCompetitionData", () => {
+  it("hides inherited formats and requires a valid choice during setup", () => {
+    const draft = { format: "groups", competitionStage: "setup" } as const;
+    expect(getScheduleSummary(normalizeCompetitionData("12", draft), [])).toBeNull();
+    expect(getScheduleSummary(normalizeCompetitionData("12", { formatConfirmed: true }), [])).toBeNull();
+    expect(getScheduleSummary(normalizeCompetitionData("12", { ...draft, formatConfirmed: true }), [])).toContain("girone unico");
+  });
+
+  it("keeps historical formats unless explicitly hidden", () => {
+    const legacy = { format: "knockout", competitionStage: "completed" } as const;
+    expect(getScheduleSummary(normalizeCompetitionData("11", legacy), [])).toContain("eliminazione diretta");
+    expect(getScheduleSummary(normalizeCompetitionData("11", { ...legacy, formatConfirmed: false }), [])).toBeNull();
+  });
+
+  it("preserves uncapped qualification scores and an explicit elimination count", () => {
+    const raw = { format: "groups", championsEliminatedTeams: 8, qualificationScores: { a: 42, b: -1, c: 10.5, d: 0 } } as const;
+    expect(normalizeCompetitionData("32", raw)).toMatchObject({
+      championsEliminatedTeams: 8,
+      qualificationScores: { a: 42, d: 0 }
+    });
+    expect(normalizeCompetitionData("32", { ...raw, championsEliminatedTeams: 0 }).championsEliminatedTeams).toBe(0);
+    expect(normalizeCompetitionData("legacy", { format: "groups" }).championsEliminatedTeams).toBeNull();
+  });
+
   it("defaults legacy competitions to the initial table configuration", () => {
     expect(normalizeCompetitionData("competition-1", {})).toMatchObject({
       tableCount: 1,

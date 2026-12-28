@@ -1,120 +1,94 @@
-﻿import type { Match } from "../types/domain";
+import { useContext } from "react";
+import { ResultContext, ResultLabel } from "../features/matches/ResultProgress";
+import { TableBadge } from "../features/matches/LiveTables";
+﻿import { useEffect, useState } from "react";
+import type { Match } from "../types/domain";
+import { FixtureSchedule, type FixtureControls } from "../features/matches/FixtureSchedule";
 
-type ResultDrafts = Record<string, { home?: string; away?: string; winnerTeamId?: string }>;
-
-interface ShotoutBoardProps {
+interface ShotoutBoardProps extends FixtureControls {
   matches: Match[];
-  canEditResults: boolean;
   canStartTimer: boolean;
-  busyAction: string | null;
-  now: number;
-  resultDrafts: ResultDrafts;
-  onDraftChange: (matchId: string, slot: "home" | "away" | "winnerTeamId", value: string) => void;
-  onSaveResult: (match: Match) => void;
   onStartTimer: (match: Match) => void;
-  liveMatchIds: ReadonlySet<string>;
 }
 
-function formatRemaining(match: Match, now: number): string {
-  if (!match.timerStartedAt || !match.timerDurationSeconds) {
-    return "01:00";
+function ShotoutTimer({ match }: { match: Match }) {
+  const [now, setNow] = useState(Date.now);
+  const endsAt = match.timerStartedAt && match.timerDurationSeconds
+    ? Date.parse(match.timerStartedAt) + match.timerDurationSeconds * 1000
+    : NaN;
+  const end = Number.isFinite(endsAt) ? endsAt : null;
+  const remaining = end === null ? (match.timerDurationSeconds ?? 60) : Math.max(0, Math.ceil((end - now) / 1000));
+
+  useEffect(() => {
+    if (end === null || end <= now) return;
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(1000, Math.max(0, end - Date.now())));
+    return () => window.clearTimeout(timer);
+  }, [end, now]);
+
+  const expired = remaining === 0;
+  const minutes = String(Math.floor(remaining / 60)).padStart(2, "0");
+  const seconds = String(remaining % 60).padStart(2, "0");
+  return (
+    <div className={`shotout-timer ${expired ? "expired" : ""}`}>
+      <strong>{minutes}:{seconds}</strong>
+      <span>{expired ? "Tempo scaduto" : end === null ? "Timer pronto" : "Timer attivo"}</span>
+    </div>
+  );
+}
+
+export function ShotoutBoard({ matches, canEditResults, canStartTimer, busyAction, resultDrafts, onDraftChange, onSaveResult, onStartTimer, liveMatchIds }: ShotoutBoardProps) {
+  const groups: Record<string, Match[]> = {};
+  for (const match of matches) {
+    const title = match.stageLabel || "Shoutout";
+    (groups[title] ??= []).push(match);
   }
 
-  const endsAt = new Date(match.timerStartedAt).getTime() + match.timerDurationSeconds * 1000;
-  const remainingMs = Math.max(0, endsAt - now);
-  const totalSeconds = Math.ceil(remainingMs / 1000);
-  const minutes = Math.floor(totalSeconds / 60);
-  const seconds = totalSeconds % 60;
-
-  return `${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`;
-}
-
-function isTimerExpired(match: Match, now: number): boolean {
-  if (!match.timerStartedAt || !match.timerDurationSeconds) {
-    return false;
+  const results = useContext(ResultContext);
+  function renderAttempt(match: Match) {
+    const saving = results[match.id]?.phase === "pending";
+    const done = match.status === "completed";
+    const live = !done && liveMatchIds.has(match.id);
+    const draft = resultDrafts[match.id]?.home ?? "";
+    return (
+      <article className="fixture-card shoot-attempt" key={match.id}>
+        <div className="fixture-meta">
+          <span>Turno {match.pairOrder}</span>
+          {(live || done) && match.tableNumber && <TableBadge number={match.tableNumber} />}
+          <span className="fixture-state" data-state={done ? "done" : live ? "live" : "next"}>
+            {done ? "Concluso" : live ? "Live" : "Da giocare"}
+          </span>
+        </div>
+        <div className="fixture-side">
+          <span className="fixture-monogram" aria-hidden="true">{match.homeTeamName.slice(0, 2).toLocaleUpperCase("it")}</span>
+          <strong>{match.homeTeamName}</strong>
+          {done ? <b>{match.homeScore ?? "–"}</b> : <ShotoutTimer key={match.timerStartedAt} match={match} />}
+        </div>
+        {canStartTimer && live && (
+          <button className="btn-primary shoot-start" disabled={saving || busyAction === `timer-${match.id}`}
+            onClick={() => onStartTimer(match)} type="button">
+            {match.timerStartedAt ? "Riavvia timer" : "Avvia timer"}
+          </button>
+        )}
+        {canEditResults && (live || done) && match.homeTeamId && (
+          <details className="fixture-editor" open={live}>
+            <summary>{done ? "Modifica punteggio" : "Inserisci punteggio"}</summary>
+            <div className="shoot-score">
+              <input aria-label={`Punteggio ${match.homeTeamName}`} type="number" inputMode="numeric"
+                disabled={saving} min="0" placeholder="Punteggio" value={draft}
+                onChange={event => onDraftChange(match.id, "home", event.target.value)} />
+              <button type="button" className="btn-primary" disabled={draft === "" || saving || busyAction === `timer-${match.id}`}
+                onClick={() => onSaveResult(match)}><ResultLabel id={match.id}>Salva</ResultLabel></button>
+            </div>
+          </details>
+        )}
+      </article>
+    );
   }
-
-  return new Date(match.timerStartedAt).getTime() + match.timerDurationSeconds * 1000 <= now;
-}
-
-export function ShotoutBoard({ matches, canEditResults, canStartTimer, busyAction, now, resultDrafts, onDraftChange, onSaveResult, onStartTimer, liveMatchIds }: ShotoutBoardProps) {
-  const groups = matches.reduce<Record<string, Match[]>>((accumulator, match) => {
-    const key = match.groupId ?? match.stageLabel;
-    accumulator[key] = accumulator[key] ?? [];
-    accumulator[key].push(match);
-    return accumulator;
-  }, {});
 
   return (
-    <section className="shotout-shell">
-      <div className="shotout-head">
-        <div>
-          <p className="eyebrow">Spareggio</p>
-          <h3>Fase Shoutout</h3>
-        </div>
-        <span>Le squadre a pari punti campionato e pari punteggio qualificazione giocano un turno ciascuna da 60 secondi.</span>
-      </div>
-
-      <div className="shotout-grid">
-        {Object.entries(groups).map(([groupId, groupMatches]) => (
-          <article className="shotout-card" key={groupId}>
-            <div className="shotout-card-head">
-              <div>
-                <strong>{groupMatches[0]?.stageLabel ?? `Shoutout ${groupId}`}</strong>
-                <p>Ogni squadra ha un turno da 60 secondi; il punteggio determina l'ordine definitivo in classifica.</p>
-              </div>
-            </div>
-
-            <div className="shotout-list">
-              {groupMatches.map((match) => {
-                const expired = isTimerExpired(match, now);
-
-                return (
-                  <div className="shotout-match" key={match.id}>
-                    <div className="match-table-meta">
-                      <span>{match.tableNumber ? `Tavolo ${match.tableNumber}` : "Tavolo da assegnare"}</span>
-                      {liveMatchIds.has(match.id) && <span className="live-badge">Live</span>}
-                    </div>
-                    <div className="shotout-match-head">
-                      <div>
-                        <h4>Turno {match.pairOrder}: {match.homeTeamName}</h4>
-                        <p>{match.status === "completed" ? `Punteggio: ${match.homeScore}` : "Da giocare"}</p>
-                      </div>
-                      <div className={`shotout-timer ${expired ? "expired" : ""}`}>
-                        <strong>{formatRemaining(match, now)}</strong>
-                        <span>{expired ? "Tempo scaduto" : match.timerStartedAt ? "Timer attivo" : "Timer pronto"}</span>
-                      </div>
-                    </div>
-
-                    <div className="shotout-actions">
-                      {canStartTimer && liveMatchIds.has(match.id) && match.status !== "completed" && (
-                        <button className="btn-danger" disabled={busyAction === `timer-${match.id}`} onClick={() => onStartTimer(match)} type="button">
-                          Avvia Timer 1:00
-                        </button>
-                      )}
-
-                      {match.status === "completed" ? (
-                        <div className="status-text">Punteggio registrato</div>
-                      ) : (
-                        <div className="status-text">In attesa di risultato</div>
-                      )}
-                    </div>
-
-                    {canEditResults && (liveMatchIds.has(match.id) || match.status === "completed") && match.homeTeamId && (
-                      <div className="result-editor-inline shotout-editor">
-                        <input inputMode="numeric" min="0" placeholder={`Punteggio ${match.homeTeamName}`} value={resultDrafts[match.id]?.home ?? ""} onChange={(event) => onDraftChange(match.id, "home", event.target.value)} />
-                        <button className="btn-primary" disabled={busyAction === `result-${match.id}`} onClick={() => onSaveResult(match)} type="button">
-                          Salva
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </article>
-        ))}
-      </div>
+    <section className="shoot-stage">
+      <p>Ogni squadra ha 60 secondi per risolvere lo spareggio.</p>
+      <FixtureSchedule shoutout groups={groups} liveMatchIds={liveMatchIds} renderMatch={renderAttempt} />
     </section>
   );
 }

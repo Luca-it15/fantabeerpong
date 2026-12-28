@@ -1,4 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useMemo, useState, type ReactNode } from "react";
+import { isRegistration } from "../../domain/teams/teamRules";
+import { TeamProfile } from "./TeamProfile";
+import type { HistorySource } from "../../domain/teams/teamHistory";
 import type { Team } from "../../types/domain";
 import type { TeamRegistration } from "../../types/teams";
 
@@ -22,31 +25,39 @@ type Props = {
   competitionId: string;
   admin?: boolean;
   inviteId?: string | null;
-  actions: (team: Team) => ReactNode;
+  sources: HistorySource[];
+  actions?: (team: Team) => ReactNode;
 };
 
-export function RegistrationList({ teams, competitionId, admin, inviteId, actions }: Props) {
+export function RegistrationList({ teams, competitionId, admin, inviteId, actions, sources }: Props) {
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState("all");
-  const edition = teams.filter((team) => team.competitionId === competitionId);
-  const active = edition.filter((team) => team.status === "complete" || team.status === "recruiting");
-  const confirmed = active.filter((team) => team.registrationStatus === "confirmed").length;
-  const invited = active.find((team) => team.id === inviteId);
+  const rows = useMemo(() => teams
+    .filter((team) => team.competitionId === competitionId)
+    .map((team) => {
+      const members = roster(team);
+      const active = isRegistration(team, competitionId);
+      const searchText = [team.name, members].join(" ").toLocaleLowerCase("it");
+      return { team, members, active, searchText };
+    }), [teams, competitionId]);
+  const active = rows.filter((row) => row.active);
+  const selected = active.find(row => row.team.id === selectedId);
+  const confirmed = active.filter(({ team }) => team.registrationStatus === "confirmed").length;
+  const invited = active.find(({ team }) => team.id === inviteId);
   const needle = search.trim().toLocaleLowerCase("it");
-  const visible = (admin ? edition : active).filter((team) => {
-    if (filter !== "all" && (!active.includes(team) || (team.registrationStatus ?? "pending") !== filter)) return false;
-    return `${team.name} ${roster(team)}`.toLocaleLowerCase("it").includes(needle);
+  const visible = (admin ? rows : active).filter((row) => {
+    if (filter !== "all" && (!row.active || (row.team.registrationStatus ?? "pending") !== filter)) return false;
+    return row.searchText.includes(needle);
   });
-  if (invited && visible.includes(invited)) {
-    visible.splice(visible.indexOf(invited), 1);
-    visible.unshift(invited);
-  }
+  const inviteIndex = invited ? visible.indexOf(invited) : -1;
+  if (inviteIndex > 0) visible.unshift(...visible.splice(inviteIndex, 1));
 
   return (
     <section className="glass-card registration-list">
       <div className="glass-card-header">
         <h2>{admin ? "Iscrizioni" : "Squadre dell’edizione"}</h2>
-        <p>{confirmed} confermate · {active.length - confirmed} in attesa</p>
+        <p>{active.length} totali · {confirmed} {confirmed === 1 ? "confermata" : "confermate"} · {active.length - confirmed} in attesa</p>
       </div>
       {inviteId && !invited && <p role="status">Invito non disponibile per questa edizione.</p>}
       <div className="registration-tools">
@@ -59,24 +70,37 @@ export function RegistrationList({ teams, competitionId, admin, inviteId, action
         </select>
       </div>
       <div className="competition-list top-gap">
-        {visible.map((team) => (
-          <div className={`competition-list-row ${team === invited ? "active" : ""}`} key={team.id}>
+        {visible.map(({ team, members, active: isActive }) => (
+          <div className={`competition-list-row ${team === invited?.team ? "active" : ""}`} key={team.id}>
             <div className="pick-info">
-              {team === invited && <p className="eyebrow">Il tuo invito</p>}
-              <strong>{team.name}</strong>
-              <p>{roster(team)}</p>
-              {active.includes(team) ? (
+              {team === invited?.team && <p className="eyebrow">Il tuo invito</p>}
+              {isActive ? (
+                <button type="button" className="team-profile-link" aria-haspopup="dialog"
+                  onClick={() => setSelectedId(team.id)}>
+                  <span>{team.name}</span>
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="m9 6 6 6-6 6" />
+                  </svg>
+                </button>
+              ) : <strong>{team.name}</strong>}
+              <p>{members}</p>
+              {isActive ? (
                 <div className="registration-meta">
                   <RegistrationBadge team={team} />
                   <small>{team.memberIds?.length ?? 0}/2 · {team.status === "complete" ? "Completa" : "Un posto libero"}</small>
                 </div>
               ) : <small>{team.status === "excluded" ? "Esclusa" : "Archiviata"}</small>}
             </div>
-            {actions(team)}
+            {actions?.(team)}
           </div>
         ))}
         {!visible.length && <p className="empty-copy">Nessuna squadra trovata.</p>}
       </div>
+      {selected && (
+        <TeamProfile key={selected.team.id} competitionId={competitionId} team={selected.team}
+          members={selected.members} sources={sources} onClose={() => setSelectedId(null)} />
+      )}
     </section>
   );
 }

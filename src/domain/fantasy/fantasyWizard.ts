@@ -1,4 +1,13 @@
-import type { FantasyRoster } from "../../types/domain";
+import type { FantasyRoster, Team } from "../../types/domain";
+
+// During registration the fee covers the pair, even while the second player is joining.
+export function confirmedFantasyTeams<T extends Pick<Team, "competitionId" | "status" | "registrationStatus">>(
+  teams: T[], competitionId: string
+) {
+  return teams.filter(team => team.competitionId === competitionId
+    && team.registrationStatus === "confirmed"
+    && (team.status === "complete" || team.status === "recruiting"));
+}
 
 export type FantasyWizardStep = "teams" | "captain" | "confirm";
 
@@ -124,10 +133,10 @@ export function getFantasySaveStatus(
     return "Modifiche non salvate. Salva per renderle definitive.";
   }
   if (hasSavedRoster) {
-    return "Roster salvato";
+    return "Formazione salvata";
   }
   if (selectedCount === requiredCount && captainTeamId) {
-    return "Roster pronto da salvare";
+    return "Formazione pronta da salvare";
   }
   return "Completa le fasi per salvare la squadra";
 }

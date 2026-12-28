@@ -97,7 +97,6 @@ describe("shotout tie-break rules", () => {
 
     expect(getRequiredShotoutGroups(teams, matches, {
       ...settings(),
-      teamIds: teams.map((entry) => entry.id),
       qualificationScores
     })).toEqual([]);
   });
@@ -125,7 +124,6 @@ describe("shotout tie-break rules", () => {
 
     expect(getRequiredShotoutGroups(teams, matches, {
       ...settings(),
-      teamIds: teams.map((entry) => entry.id),
       qualificationScores
     })).toEqual([{
       groupId: "Girone A",

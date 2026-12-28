@@ -32,8 +32,11 @@ describe("competition validation phases", () => {
     expect(validateTournamentSettings(buildSettings(), 0)).toContain("almeno due squadre");
   });
 
-  it("requires exactly 20 teams for the Champions league phase", () => {
-    expect(validateTournamentSettings(buildSettings(), 16)).toContain("20 squadre");
+  it("accepts 20, 30, 31 or 32 teams for the Champions league phase", () => {
+    expect(validateTournamentSettings(buildSettings(), 16)).toContain("20, 30, 31 o 32 squadre");
+    expect(validateTournamentSettings(buildSettings(), 30)).toBeNull();
+    expect(validateTournamentSettings(buildSettings(), 31)).toBeNull();
+    expect(validateTournamentSettings(buildSettings(), 32)).toBeNull();
     expect(validateTournamentSettings(buildSettings(), 20)).toBeNull();
   });
 

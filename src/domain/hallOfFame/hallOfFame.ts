@@ -1,3 +1,4 @@
+import { resolveSeriesWinner } from "../tournament/series";
 import type {
   BeerPongPodiumEntry,
   FantasyPodiumEntry,
@@ -16,52 +17,6 @@ type SnapshotInput = {
   matches: Match[];
   fantasyRanking: FantasyRankingRow[];
 };
-
-function resolveSeriesWinner(series: Match[]): string | null {
-  if (series.length === 0 || series.some((match) => match.status !== "completed")) {
-    return null;
-  }
-
-  const wins = new Map<string, number>();
-  const scores = new Map<string, number>();
-  let secondLegWinner: string | null = null;
-
-  for (const match of series) {
-    if (!match.homeTeamId || !match.awayTeamId || !match.winnerTeamId) {
-      return null;
-    }
-
-    wins.set(match.winnerTeamId, (wins.get(match.winnerTeamId) ?? 0) + 1);
-    scores.set(match.homeTeamId, (scores.get(match.homeTeamId) ?? 0) + (match.homeScore ?? 0));
-    scores.set(match.awayTeamId, (scores.get(match.awayTeamId) ?? 0) + (match.awayScore ?? 0));
-
-    if (match.leg === 2) {
-      secondLegWinner = match.winnerTeamId;
-    }
-  }
-
-  const [firstTeam, secondTeam] = [...scores.keys()];
-
-  if (!firstTeam || !secondTeam) {
-    return null;
-  }
-
-  const firstWins = wins.get(firstTeam) ?? 0;
-  const secondWins = wins.get(secondTeam) ?? 0;
-
-  if (firstWins !== secondWins) {
-    return firstWins > secondWins ? firstTeam : secondTeam;
-  }
-
-  const firstScore = scores.get(firstTeam) ?? 0;
-  const secondScore = scores.get(secondTeam) ?? 0;
-
-  if (firstScore !== secondScore) {
-    return firstScore > secondScore ? firstTeam : secondTeam;
-  }
-
-  return secondLegWinner;
-}
 
 function groupRoundSeries(matches: Match[], roundOrder: number) {
   const grouped = new Map<number, Match[]>();
@@ -192,6 +147,14 @@ export function buildHallOfFameSnapshot({
   };
 }
 
+export function getEditionNumbers(competition: TournamentSettings) {
+  const legacyNumber = competition.id.match(/^edition-(\d+)$/)?.[1]
+    ?? competition.name.match(/^(\d+)ª?\s+edizione$/i)?.[1];
+  const current = competition.editionNumber ?? Number(legacyNumber);
+  if (!Number.isSafeInteger(current) || current < 1) return null;
+  return { current, next: current + 1 };
+}
+
 export function buildNextEditionDraft(source: TournamentSettings, editionNumber: number): TournamentSettings {
   return {
     ...source,
@@ -199,10 +162,18 @@ export function buildNextEditionDraft(source: TournamentSettings, editionNumber:
     name: `${editionNumber}ª edizione`,
     editionNumber,
     sourceCompetitionId: source.id,
+    formatConfirmed: false,
     archivedAt: null,
     competitionStartAt: null,
     competitionEndAt: null,
     fantasyLockAt: null,
+    fantasyLockAtTimestamp: null,
+    qualificationScores: {},
+    leagueDraws: {},
+    doubleQualification: false,
+    doubleShootout: false,
+    shootoutAttempts: {},
+    shootoutTimers: {},
     competitionStage: "setup",
     tournamentStartedAt: null,
     activeMatchIdsByTable: {},

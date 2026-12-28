@@ -1,11 +1,14 @@
+import { historySources } from "../../domain/teams/teamHistory";
 import { useState } from "react";
 import { canExcludeTeam } from "../../domain/teams/teamRules";
 import { teamCommands } from "../../services/teamService";
 import type { Team, TournamentSettings } from "../../types/domain";
+import { ShareButton } from "../teams/RegistrationShare";
 import { RegistrationList } from "../teams/RegistrationList";
 
 export function TeamsAdminPage(props: {
   competition: TournamentSettings | null;
+  competitions: TournamentSettings[];
   matchCount: number;
   teams: Team[];
   busyAction: string | null;
@@ -34,7 +37,8 @@ export function TeamsAdminPage(props: {
   return (
     <div className="admin-section fade-in">
       {error && <p className="feedback-banner error" role="alert">{error}</p>}
-      <RegistrationList admin teams={teams} competitionId={competitionId} actions={(team) => {
+      <ShareButton competitionId={competitionId} />
+      <RegistrationList admin sources={historySources(props.competitions, teams, competitionId)} teams={teams} competitionId={competitionId} actions={(team) => {
         if (team.status !== "complete" && team.status !== "recruiting") return null;
         const exclusion = canExcludeTeam({
           competitionStage: competition.competitionStage,
@@ -50,6 +54,7 @@ export function TeamsAdminPage(props: {
               disabled={Boolean(saving || busyAction)} onClick={() => void toggleConfirmation(team)}>
               {saving === team.id ? "Salvataggio…" : confirmed ? "Revoca conferma" : "Conferma quota"}
             </button>
+            <ShareButton competitionId={competitionId} teamId={team.id} label="Condividi iscrizione" />
             {exclusion.allowed && (
               <button type="button" className="btn-danger" disabled={Boolean(saving || busyAction)}
                 onClick={() => void onExcludeTeam(team)}>Escludi e sciogli</button>

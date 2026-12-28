@@ -6,7 +6,7 @@ import {
 } from "../../services/legacyLinkService";
 import type { Player } from "../../types/domain";
 
-export function LegacyPlayerLinkPanel() {
+export function LegacyPlayerLinkPanel({ player }: { player?: Player }) {
   const { profile } = useAuth();
   const [players, setPlayers] = useState<Player[]>([]);
   const [selectedId, setSelectedId] = useState("");
@@ -14,11 +14,21 @@ export function LegacyPlayerLinkPanel() {
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => subscribeAvailableLegacyPlayers(setPlayers), []);
+  const needsPicker = profile?.participationType === "player" && !profile.linkedLegacyPlayerId;
+  useEffect(() => {
+    if (needsPicker) return subscribeAvailableLegacyPlayers(setPlayers);
+  }, [needsPicker]);
 
   if (!profile || profile.participationType !== "player") return null;
   if (profile.linkedLegacyPlayerId) {
-    return <div className="glass-card"><h3>Profilo giocatore collegato</h3><p>Il tuo account è collegato al giocatore storico <strong>{profile.linkedLegacyPlayerId}</strong>. Un admin può correggere il collegamento.</p></div>;
+    const name = player?.fullName || player?.nickname;
+    return (
+      <section className="glass-card profile-link-info">
+        <h3>Profilo storico collegato</h3>
+        {name && <p><strong>{name}</strong></p>}
+        <p>Le partecipazioni di questo giocatore sono incluse nel tuo profilo. Se il collegamento è errato, contatta un admin.</p>
+      </section>
+    );
   }
 
   return (

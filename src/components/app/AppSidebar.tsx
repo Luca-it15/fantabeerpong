@@ -1,8 +1,12 @@
+import { useState } from "react";
+import { InstallApp } from "./InstallApp";
 import { PlayerAvatar } from "../common/PlayerAvatar";
 import type { ParticipationType } from "../../types/auth";
 
 export type AppTab =
   | "tournament"
+  | "tournament-rules"
+  | "registrations"
   | "my-matches"
   | "hall-of-fame"
   | "fantasy"
@@ -26,7 +30,6 @@ interface AppSidebarProps {
   isOpen: boolean;
   showMyMatches?: boolean;
   teamRequestCount: number;
-  myMatchesApprovalCount?: number;
   participationType: ParticipationType | null;
   roleLabel: string;
   tournamentTab: TournamentTab;
@@ -44,7 +47,6 @@ export function AppSidebar({
   isOpen,
   showMyMatches = false,
   teamRequestCount,
-  myMatchesApprovalCount = 0,
   participationType,
   roleLabel,
   tournamentTab,
@@ -52,13 +54,59 @@ export function AppSidebar({
   onLogout,
   onNavigate
 }: AppSidebarProps) {
-  const navClass = (tab: AppTab, subTab?: TournamentTab) => {
-    const selected = activeTab === tab && (!subTab || tournamentTab === subTab);
-    return `nav-item ${selected ? "active" : ""}`;
-  };
+  const [expanded, setExpanded] = useState<string | null>(null);
+  const groups: Array<{
+    title: string;
+    icon: string;
+    links: Array<{ label: string; tab: AppTab; sub?: TournamentTab }>;
+  }> = [
+    {
+      title: "Torneo",
+      icon: "M7 3h10v6a5 5 0 0 1-10 0V3ZM7 5H3v2a5 5 0 0 0 5 5m9-7h4v2a5 5 0 0 1-5 5m-4 2v6m-5 1h10",
+      links: [
+        { label: "Panoramica", tab: "tournament", sub: "overview" },
+        { label: "Regolamento", tab: "tournament-rules" },
+        { label: "Squadre iscritte", tab: "registrations" },
+        { label: "Calendario", tab: "tournament", sub: "calendar" },
+        { label: "Le tue partite", tab: "my-matches" },
+        { label: "Classifiche", tab: "tournament", sub: "rankings" },
+        { label: "Hall of Fame", tab: "hall-of-fame" }
+      ]
+    },
+    {
+      title: "Fanta",
+      icon: "m12 3 2.9 5.9 6.5 1-4.7 4.5 1.1 6.5L12 18l-5.8 2.9 1.1-6.5-4.7-4.5 6.5-1Z",
+      links: [
+        { label: "Squadra Fanta", tab: "fantasy" },
+        { label: "Classifica Fanta", tab: "fantasy-ranking" },
+        { label: "Punteggi Fanta", tab: "fantasy-points" }
+      ]
+    },
+    {
+      title: "Account e guida",
+      icon: "M16 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM4 21a8 7 0 0 1 16 0",
+      links: [
+        { label: "Profilo", tab: "profile" },
+        { label: "Impostazioni", tab: "settings" },
+        { label: "Guida", tab: "help" }
+      ]
+    }
+  ];
+  if (isAdmin) groups.push({
+    title: "Gestione",
+    icon: "M3 7h3m4 0h11M3 17h11m4 0h3M10 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0Zm8 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z",
+    links: [
+      { label: "Pannello admin", tab: "admin" },
+      { label: "Richieste di collegamento", tab: "admin-links" }
+    ]
+  });
+
+  function badge(count: number, label: string) {
+    return count > 0 && <span className="nav-badge" aria-label={count + " " + label}>{count}</span>;
+  }
 
   return (
-    <aside className={`custom-sidebar ${isOpen ? "open" : ""}`}>
+    <aside id="app-menu" className={`custom-sidebar ${isOpen ? "open" : ""}`}>
       <div className="brand-area app-sidebar-brand">
         <div className="app-sidebar-brand-main">
           <div className="brand-icon">
@@ -77,67 +125,42 @@ export function AppSidebar({
       </div>
 
       <nav className="nav-menu" aria-label="Navigazione principale">
-        <button className={navClass("tournament", "overview")} onClick={() => onNavigate("tournament", "overview")}>
-          Overview Torneo
-        </button>
-        <button className={navClass("tournament", "calendar")} onClick={() => onNavigate("tournament", "calendar")}>
-          Calendario
-        </button>
-        {showMyMatches ? (
-          <button className={navClass("my-matches")} onClick={() => onNavigate("my-matches")}>
-            Le tue partite
-            {myMatchesApprovalCount > 0 ? (
-              <span className="nav-badge" aria-label={`${myMatchesApprovalCount} risultati da approvare`}>
-                {myMatchesApprovalCount}
-              </span>
-            ) : null}
-          </button>
-        ) : null}
-        <button className={navClass("tournament", "rankings")} onClick={() => onNavigate("tournament", "rankings")}>
-          Classifiche
-        </button>
-        <button className={navClass("hall-of-fame")} onClick={() => onNavigate("hall-of-fame")}>
-          Hall of Fame
-        </button>
-        <button className={navClass("fantasy")} onClick={() => onNavigate("fantasy")}>
-          Squadra Fanta
-        </button>
-        <button className={navClass("fantasy-ranking")} onClick={() => onNavigate("fantasy-ranking")}>
-          Classifica Fanta
-        </button>
-        <button className={navClass("fantasy-points")} onClick={() => onNavigate("fantasy-points")}>
-          Punteggi Fanta
-        </button>
-        {participationType === "player" ? (
-          <button className={navClass("team")} onClick={() => onNavigate("team")}>
+        {participationType === "player" && (
+          <button className="nav-item nav-section" aria-current={activeTab === "team" ? "page" : undefined}
+            onClick={() => { setExpanded(null); onNavigate("team"); }}>
+            <MenuIcon path="M14 8a4 4 0 1 1-8 0 4 4 0 0 1 8 0ZM3 20a7 6 0 0 1 14 0m0-16a4 4 0 0 1 0 8m1 3q3 1 3 5" />
             La mia squadra
-            {teamRequestCount > 0 && (
-              <span className="nav-badge" aria-label={`${teamRequestCount} richieste di ingresso`}>{teamRequestCount}</span>
-            )}
+            {badge(teamRequestCount, "richieste di ingresso")}
           </button>
-        ) : null}
-        <button className={navClass("profile")} onClick={() => onNavigate("profile")}>
-          Profilo
-        </button>
-        <button className={navClass("settings")} onClick={() => onNavigate("settings")}>
-          Impostazioni
-        </button>
-        <button className={navClass("help")} onClick={() => onNavigate("help")}>
-          Help
-        </button>
-        {isAdmin ? (
-          <>
-            <button className={navClass("admin-links")} onClick={() => onNavigate("admin-links")}>
-              Richieste giocatori
-            </button>
-            <button className={navClass("admin")} onClick={() => onNavigate("admin")}>
-              Admin Panel
-            </button>
-          </>
-        ) : null}
+        )}
+        {groups.map(({ title, icon, links }) => {
+          const id = "menu-" + links[0].tab;
+          const open = expanded === id;
+          const current = links.find(({ tab, sub }) => tab === activeTab && (!sub || sub === tournamentTab));
+          return (
+            <div key={id} className="nav-group">
+              <button className={current ? "nav-item nav-section active" : "nav-item nav-section"}
+                aria-controls={id} aria-expanded={open} onClick={() => setExpanded(open ? null : id)}>
+                <MenuIcon path={icon} />
+                <span>{title}{current && !open && <small>{current.label}</small>}</span>
+                <MenuIcon path="m6 9 6 6 6-6" />
+              </button>
+              <div id={id} className="nav-children" hidden={!open}>
+                {links.map((link) => link.tab === "my-matches" && !showMyMatches ? null : (
+                  <button key={link.tab + (link.sub ?? "")} aria-current={link === current ? "page" : undefined}
+                    onClick={() => onNavigate(link.tab, link.sub)}>
+                    {link.label}
+                    {link.tab === "hall-of-fame" && <span aria-hidden="true">🏆</span>}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })}
       </nav>
 
       <div className="sidebar-footer">
+        <InstallApp />
         <div className="nav-item app-user-summary">
           <PlayerAvatar label={displayName || email || "U"} imageUrl={imageUrl} />
           <div className="app-user-copy">
@@ -152,5 +175,14 @@ export function AppSidebar({
         </div>
       </div>
     </aside>
+  );
+}
+
+function MenuIcon({ path }: { path: string }) {
+  return (
+    <svg aria-hidden="true" width="21" height="21" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <path d={path} />
+    </svg>
   );
 }

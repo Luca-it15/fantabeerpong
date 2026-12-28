@@ -1,10 +1,15 @@
-﻿import { useEffect, useMemo, useState } from "react";
-import { useRef, type ChangeEvent, type FormEvent } from "react";
-import { AdminTabContent } from "./components/app/AdminTabContent";
+import { ResultContext, ResultNotices, useResultProgress } from "./features/matches/ResultProgress";
+import { TableContext, TableBadge, TableAlerts } from "./features/matches/LiveTables";
+﻿import { RegistrationClock } from "./features/teams/RegistrationClock";
+import { historySources } from "./domain/teams/teamHistory";
+import { HistoryAdmin } from "./features/teams/TeamHistory";
+import { findEditionTeam, loginDestination } from "./domain/teams/teamEntry";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { FantasyTabContent } from "./components/app/FantasyTabContent";
 import { FantasyRankingPage } from "./components/app/FantasyRankingPage";
 import { FantasyScoringPage } from "./components/app/FantasyScoringPage";
 import { TournamentTabContent } from "./components/app/TournamentTabContent";
+import { TournamentRules } from "./features/help/TournamentRules";
 import { AppHeader } from "./components/app/AppHeader";
 import { AppSidebar, type AppTab, type TournamentTab } from "./components/app/AppSidebar";
 import { PublicLanding } from "./components/public/PublicLanding";
@@ -13,13 +18,13 @@ import { OnboardingPage } from "./features/auth/OnboardingPage";
 import { HelpPage } from "./features/help/HelpPage";
 import { ProfilePage } from "./features/profile/ProfilePage";
 import { SettingsPage } from "./features/profile/SettingsPage";
+import type { AdminTab } from "./features/admin/AdminHome";
+import { RegistrationList } from "./features/teams/RegistrationList";
+import { SharedDirectory } from "./features/teams/RegistrationShare";
 import { TeamPage } from "./features/teams/TeamPage";
 import { HallOfFamePage } from "./features/hallOfFame/HallOfFamePage";
 import { LegacyLinkRequestsAdminPage } from "./features/admin/LegacyLinkRequestsAdminPage";
-import { MatchStatsEditor } from "./features/matches/MatchStatsEditor";
 import { MyMatchesPage } from "./features/matches/MyMatchesPage";
-import { saveMatchStats } from "./services/matchStatsService";
-import type { PlayerMatchStats } from "./types/matchStats";
 import { useAuth } from "./lib/auth";
 import type { AppUser, FantasyRoster, HallOfFameSnapshot, MainSettings, Match, Player, Team, TournamentSettings, UserRole } from "./types/domain";
 import {
@@ -34,6 +39,8 @@ import {
   saveCompetition,
   saveFantasyRoster,
   saveGroupDrawAssignments,
+  drawLeagueTeam,
+  updateShootout,
   saveQualificationScore,
   savePlayer,
   setActiveCompetition,
@@ -57,14 +64,17 @@ import { computeGroupStandings,
   getScheduleSummary,
   hasCompletedGroupStage,
   hasCompletedShotoutPhase,
-  isKnockoutRoundComplete,
   isManualGroupDrawComplete,
   sanitizeGroupDrawAssignments,
   validateCompetitionConfiguration,
   validateTournamentSettings
 } from "./utils/tournament";
-import { getEligibleTournamentTeams } from "./domain/teams/teamRules";
+import { resolveSeriesWinner } from "./domain/tournament/series";
+import { getChampionsEliminationError } from "./domain/tournament/championsLeague";
+import { getEditionNumbers } from "./domain/hallOfFame/hallOfFame";
+import { getEligibleCompetitionTeams, isRegistration } from "./domain/teams/teamRules";
 import {
+  confirmedFantasyTeams,
   buildFantasyDraft,
   draftFromRoster,
   fantasyDraftsEqual,
@@ -80,20 +90,15 @@ import { compressProfileImage } from "./utils/imageProcessing";
 import type { TeamJoinRequest } from "./types/teams";
 import { subscribeOwnedRequests, teamCommands } from "./services/teamService";
 import {
-  approveMatchResult,
-  proposeMatchResult,
-  rejectMatchResult,
-  saveOfficialMatchResult,
-  startTournament,
-  subscribeMyMatchResultData,
-  type MyMatchResultData
+  prepareResultSaving, saveOfficialMatchResult, startTournament
 } from "./services/matchResultService";
-import { buildMyMatchRows, canShowMyMatchesTab, countPendingApprovals } from "./domain/matches/myMatches";
+import { buildMyMatchRows, canShowMyMatchesTab, personalQualification, userBelongsToTeam } from "./domain/matches/myMatches";
 import {
   resolveTableAnnouncements,
   type TableAnnouncement
 } from "./domain/tournament/tableAnnouncements";
-import type { MyMatchFilter } from "./types/matchResults";
+
+const AdminTabContent = lazy(() => import("./components/app/AdminTabContent"));
 
 type PlayerFormState = {
   firstName: string;
@@ -109,12 +114,6 @@ const emptyPlayerForm: PlayerFormState = {
   profileImageUrl: ""
 };
 
-type PendingResult = {
-  match: Match;
-  homeScore: number;
-  awayScore: number;
-  winnerTeamId: string;
-};
 
 function normalizeIdList(values: string[]) {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
@@ -129,74 +128,79 @@ function hasCompetitionStructureChanged(current: TournamentSettings | null, draf
   const draftTeamIds = normalizeIdList(draft.teamIds);
 
   return current.format !== draft.format
+    || Boolean(current.doubleQualification) !== Boolean(draft.doubleQualification)
+    || Boolean(current.doubleShootout) !== Boolean(draft.doubleShootout)
     || current.matchMode !== draft.matchMode
     || current.groupDrawMode !== draft.groupDrawMode
     || current.groupsCount !== draft.groupsCount
-    || current.tableCount !== draft.tableCount
     || current.teamsAdvancing !== draft.teamsAdvancing
     || currentTeamIds.length !== draftTeamIds.length
     || currentTeamIds.some((teamId, index) => teamId !== draftTeamIds[index]);
 }
 
-function buildCompetitionProgress(competition: TournamentSettings | null, matches: Match[]) {
-  const knockoutRoundOrders = getKnockoutRoundOrders(matches);
-  const knockoutLabels = knockoutRoundOrders.map((roundOrder) => getKnockoutRoundLabel(matches, roundOrder));
-  const hasShotoutStep = matches.some((match) => match.stage === "shotout") || competition?.competitionStage === "shotout";
-  const steps = competition
-    ? competition.format === "groups"
-      ? ["Setup", "Gironi", ...(hasShotoutStep ? ["Shotout"] : []), ...knockoutLabels, "Conclusa"]
-      : ["Setup", ...knockoutLabels, "Conclusa"]
-    : ["Setup", "Conclusa"];
-
-  if (!competition || matches.length === 0 || competition.competitionStage === "setup") {
-    return { steps, currentStep: 0 };
-  }
-
-  if (competition.competitionStage === "groups") {
-    return { steps, currentStep: Math.min(1, steps.length - 1) };
-  }
-
-  if (competition.competitionStage === "shotout") {
-    return { steps, currentStep: Math.min(2, steps.length - 1) };
-  }
-
-  if (competition.competitionStage === "knockout") {
-    const offset = competition.format === "groups" ? (hasShotoutStep ? 3 : 2) : 1;
-    const currentRoundIndex = knockoutRoundOrders.indexOf(competition.visibleKnockoutRound ?? knockoutRoundOrders[0] ?? -1);
-    return { steps, currentStep: currentRoundIndex >= 0 ? offset + currentRoundIndex : offset };
-  }
-
-  return { steps, currentStep: steps.length - 1 };
+function useDeadline(date: string | null | undefined, defaultValue: boolean) {
+  const [, setNow] = useState(Date.now);
+  const deadline = date ? Date.parse(date) : NaN;
+  useEffect(() => {
+    if (!Number.isFinite(deadline)) return;
+    let timer: number;
+    function schedule() {
+      const currentTime = Date.now();
+      setNow(currentTime);
+      const remaining = deadline - currentTime;
+      // A browser timeout cannot exceed a signed 32-bit integer.
+      if (remaining > 0) timer = window.setTimeout(schedule, Math.min(remaining, 2_147_483_647));
+    }
+    schedule();
+    return () => window.clearTimeout(timer);
+  }, [deadline]);
+  return date ? deadline <= Date.now() : defaultValue;
 }
 
 export default function App() {
   const { user, profile, loading, logOut } = useAuth();
+  const [sharedHallId] = useState(() => new URLSearchParams(window.location.search).get("hall"));
   const [inviteId] = useState(() => new URLSearchParams(window.location.search).get("invito"));
   const [ownedRequests, setOwnedRequests] = useState<TeamJoinRequest[]>([]);
   const [activeTab, setActiveTab] = useState<AppTab>("tournament");
-  const [adminTab, setAdminTab] = useState<"competitions" | "progress" | "draw" | "players" | "teams" | "users">("competitions");
-  const [adminStep, setAdminStep] = useState(1);
+  const [adminTab, setAdminTab] = useState<AdminTab>("home");
+  const [adminStep, setAdminStep] = useState(0);
   const [tournamentTab, setTournamentTab] = useState<TournamentTab>("overview");
   const [viewedPhase, setViewedPhase] = useState<string | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [mainSettings, setMainSettings] = useState<MainSettings>({ activeCompetitionId: null });
+  useEffect(() => {
+    if (!mobileMenuOpen) return;
+    const desktop = window.matchMedia("(min-width: 1025px)");
+    const close = () => setMobileMenuOpen(false);
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !document.querySelector("dialog[open]")) close();
+    };
+    desktop.addEventListener("change", close);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      desktop.removeEventListener("change", close);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [mobileMenuOpen]);
+  const [mainSettings, setMainSettings] = useState<MainSettings | null>(null);
   const [competitions, setCompetitions] = useState<TournamentSettings[]>([]);
+  const [competitionListReady, setCompetitionListReady] = useState(false);
+  const [teamsReady, setTeamsReady] = useState(false);
+  const [enteredUid, setEnteredUid] = useState<string | null>(null);
   const [competition, setCompetition] = useState<TournamentSettings | null>(null);
   const [players, setPlayers] = useState<Player[]>([]);
   const [teams, setTeams] = useState<Team[]>([]);
   const [matches, setMatches] = useState<Match[]>([]);
-  const [myMatchData, setMyMatchData] = useState<MyMatchResultData>({ proposals: [], history: [], notifications: [] });
-  const [myMatchesLoading, setMyMatchesLoading] = useState(true);
-  const [myMatchesFilter, setMyMatchesFilter] = useState<MyMatchFilter>("play");
   const [rosters, setRosters] = useState<FantasyRoster[]>([]);
   const [fantasyRostersLoading, setFantasyRostersLoading] = useState(true);
-  const [hallOfFame, setHallOfFame] = useState<HallOfFameSnapshot[]>([]);
+  const [hallOfFame, setHallOfFame] = useState<HallOfFameSnapshot[] | null>(null);
+  const [historyFailed, setHistoryFailed] = useState(false);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [users, setUsers] = useState<AppUser[]>([]);
-  const [competitionForm, setCompetitionForm] = useState<TournamentSettings>(getDefaultSettings());
+  const [competitionForm, setCompetitionForm] = useState<TournamentSettings>(getDefaultSettings);
   const [creatingCompetition, setCreatingCompetition] = useState(false);
   const [playerForm, setPlayerForm] = useState<PlayerFormState>(emptyPlayerForm);
   const [resultDrafts, setResultDrafts] = useState<Record<string, { home?: string; away?: string; winnerTeamId?: string }>>({});
-  const [pendingResult, setPendingResult] = useState<PendingResult | null>(null);
   const [selectedTeamIds, setSelectedTeamIds] = useState<string[]>([]);
   const [fantasyStep, setFantasyStep] = useState<FantasyWizardStep>("teams");
   const [captainTeamId, setCaptainTeamId] = useState<string | null>(null);
@@ -204,11 +208,11 @@ export default function App() {
   const [manualDrawGroupId, setManualDrawGroupId] = useState("");
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const progress = useResultProgress();
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
-  const [now, setNow] = useState(() => Date.now());
   const [tableAnnouncements, setTableAnnouncements] = useState<TableAnnouncement[]>([]);
-  const previousActiveMatchesRef = useRef<Record<string, string>>({});
+  const previousActiveMatchesRef = useRef<Record<string, string> | null>(null);
   const syncedFantasyContextKeyRef = useRef<string | null>(null);
   const latestFantasyContextKeyRef = useRef<string | null>(null);
   const fantasyBaselineRef = useRef(draftFromRoster(null));
@@ -218,22 +222,64 @@ export default function App() {
   const latestHasUnsavedFantasyChangesRef = useRef(false);
   const loggingOutRef = useRef(false);
 
-  useEffect(() => subscribeMainSettings(setMainSettings), []);
-  useEffect(() => subscribeCompetitions(setCompetitions), []);
-  useEffect(() => subscribePlayers(setPlayers), []);
-  useEffect(() => subscribeTeams(setTeams), []);
-  useEffect(() => subscribeHallOfFame(setHallOfFame), []);
+  const [entryError, setEntryError] = useState(false);
   useEffect(() => {
-    if (profile?.role !== "admin") {
+    const failed = () => setEntryError(true);
+    const stopSettings = subscribeMainSettings(setMainSettings, failed);
+    const stopEditions = subscribeCompetitions((rows) => {
+      setCompetitions(rows);
+      setCompetitionListReady(true);
+    }, failed);
+    const stopTeams = subscribeTeams((rows) => {
+      setTeams(rows);
+      setTeamsReady(true);
+    }, failed);
+    return () => {
+      stopSettings();
+      stopEditions();
+      stopTeams();
+    };
+  }, []);
+  useEffect(() => {
+    if (user) return subscribePlayers(setPlayers);
+    setPlayers([]);
+  }, [user]);
+  const needsHistory = activeTab === "hall-of-fame" || (activeTab === "admin" && adminTab === "competitions");
+  useEffect(() => {
+    if (!needsHistory) return;
+    setHistoryFailed(false);
+    setHallOfFame((previous) => previous?.length ? previous : null);
+    const fail = () => setHistoryFailed(true);
+    const timer = window.setTimeout(fail, 10000);
+    const unsubscribe = subscribeHallOfFame((rows) => {
+      window.clearTimeout(timer);
+      setHistoryFailed(false);
+      setHallOfFame(rows);
+    }, fail);
+    return () => {
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+  }, [needsHistory, historyAttempt]);
+  useEffect(() => {
+    if (profile?.role !== "admin" || activeTab !== "admin" || adminTab !== "users") {
       setUsers([]);
       return;
     }
     return subscribeUsers(setUsers);
-  }, [profile?.role]);
+  }, [profile?.role, activeTab, adminTab]);
 
-  const activeCompetitionId = mainSettings.activeCompetitionId ?? competitions[0]?.id ?? null;
+  const activeCompetitionId = mainSettings?.activeCompetitionId ?? competitions[0]?.id ?? null;
 
-  const ownerId = profile?.activeTeamId && profile.participationType === "player" ? user?.uid : null;
+  const pastTeams = useMemo(() =>
+    activeCompetitionId && (activeTab === "team" || activeTab === "admin-links" || activeTab === "registrations")
+      ? historySources(competitions, teams, activeCompetitionId) : [],
+    [activeCompetitionId, activeTab, competitions, teams]);
+  const allTeamsById = useMemo(() => new Map(teams.map((team) => [team.id, team])), [teams]);
+  const myTeam = useMemo(() => user && profile?.participationType === "player"
+    ? findEditionTeam(teams, activeCompetitionId, user.uid, profile.linkedLegacyPlayerId)
+    : undefined, [teams, activeCompetitionId, user, profile?.participationType, profile?.linkedLegacyPlayerId]);
+  const ownerId = myTeam?.ownerId === user?.uid && profile?.participationType === "player" ? user?.uid : null;
   useEffect(() => {
     setOwnedRequests([]);
     if (ownerId) return subscribeOwnedRequests(ownerId, activeCompetitionId, setOwnedRequests);
@@ -245,17 +291,17 @@ export default function App() {
     setFantasyRostersLoading(true);
     setRosters([]);
 
-    return subscribeFantasyTeams(activeCompetitionId, (nextRosters) => {
+    return subscribeFantasyTeams(user ? activeCompetitionId : null, (nextRosters) => {
       setRosters(nextRosters);
       setFantasyRostersLoading(false);
     });
-  }, [activeCompetitionId]);
+  }, [activeCompetitionId, user]);
 
   useEffect(() => {
-    if (!creatingCompetition) {
+    if (!creatingCompetition && adminStep === 0) {
       setCompetitionForm(competition ?? getDefaultSettings());
     }
-  }, [competition, creatingCompetition]);
+  }, [competition, creatingCompetition, adminStep]);
 
   useEffect(() => {
     if (competition?.competitionStage === "groups") {
@@ -263,47 +309,50 @@ export default function App() {
     } else if (competition?.competitionStage === "shotout") {
       setViewedPhase("shotout");
     } else if (competition?.competitionStage === "knockout" || competition?.competitionStage === "completed") {
-      setViewedPhase(`ko-${competition.visibleKnockoutRound ?? getKnockoutRoundOrders(matches)[0]}`);
+      setViewedPhase("bracket");
     } else {
       setViewedPhase(null);
     }
   }, [competition?.competitionStage, competition?.visibleKnockoutRound, matches.length]);
 
-  useEffect(() => {
-    const timerId = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timerId);
-  }, []);
-
   const isAdmin = profile?.role === "admin";
-  const isMarker = profile?.role === "marker";
-  const canScoreMatches = isAdmin || isMarker;
+  const canScoreMatches = isAdmin || profile?.role === "marker";
   const liveMatchIds = useMemo(
     () => new Set(Object.values(competition?.activeMatchIdsByTable ?? {})),
     [competition?.activeMatchIdsByTable]
   );
-  const allTeamsById = useMemo(() => new Map(teams.map((team) => [team.id, team])), [teams]);
+  const scoringCalendar = canScoreMatches && activeTab === "tournament"
+    && tournamentTab === "calendar" && liveMatchIds.size > 0;
+  useEffect(() => {
+    if (scoringCalendar) prepareResultSaving();
+  }, [scoringCalendar, activeCompetitionId]);
+
   const groupStandings = useMemo(
-    () => computeGroupStandings(teams, matches, competition?.qualificationScores ?? {}),
-    [teams, matches, competition?.qualificationScores]
+    () => computeGroupStandings(teams, matches, competition?.qualificationScores, competition?.championsEliminatedTeams, competition?.leagueDraws, competition?.doubleQualification ? competition.shootoutAttempts : undefined),
+    [teams, matches, competition?.qualificationScores, competition?.championsEliminatedTeams, competition?.leagueDraws, competition?.doubleQualification, competition?.shootoutAttempts]
   );
 
   useEffect(() => {
-    const active = competition?.activeMatchIdsByTable ?? {};
-    const previous = previousActiveMatchesRef.current;
-    const result = resolveTableAnnouncements(active, previous, matches);
+    previousActiveMatchesRef.current = null;
+    setTableAnnouncements([]);
+  }, [competition?.id]);
 
-    if (result.announcements.length > 0) {
-      setTableAnnouncements((current) => [
-        ...current,
-        ...result.announcements.filter((item) => !current.some((existing) => existing.id === item.id))
-      ]);
-    }
+  useEffect(() => {
+    if (!competition) return;
+    const active = competition.activeMatchIdsByTable ?? {};
+    const previous = previousActiveMatchesRef.current;
+    const result = resolveTableAnnouncements(active, previous ?? {}, matches);
+
     if (result.ready) {
+      setTableAnnouncements(current => [
+        ...current.filter(item => item.id === item.tableNumber + "-" + active[item.tableNumber]),
+        ...(previous ? result.announcements : [])
+      ]);
       previousActiveMatchesRef.current = active;
     }
-  }, [competition?.activeMatchIdsByTable, matches]);
+  }, [competition?.id, competition?.activeMatchIdsByTable, matches]);
   const eligibleCurrentTeams = useMemo(
-    () => activeCompetitionId ? getEligibleTournamentTeams(teams, activeCompetitionId) : [],
+    () => activeCompetitionId ? getEligibleCompetitionTeams(teams, activeCompetitionId) : [],
     [activeCompetitionId, teams]
   );
   const effectiveCompetitionTeamIds = useMemo(
@@ -330,41 +379,12 @@ export default function App() {
   const competitionTeamsById = useMemo(() => new Map(competitionTeams.map((team) => [team.id, team])), [competitionTeams]);
   const myCompetitionTeam = useMemo(() => {
     if (!user || profile?.participationType !== "player") return null;
-    const identities = new Set([user.uid, profile.linkedLegacyPlayerId].filter(Boolean));
-    return competitionTeams.find((team) => (
-      (team.memberIds ?? []).some((id) => identities.has(id))
-      || team.playerIds.some((id) => identities.has(id))
-      || (team.memberSnapshots ?? []).some((member) => (
-        Boolean(member.userId && identities.has(member.userId))
-        || Boolean(member.legacyPlayerId && identities.has(member.legacyPlayerId))
-      ))
-    )) ?? null;
+    return competitionTeams.find((team) => userBelongsToTeam(user.uid, profile.linkedLegacyPlayerId, team)) ?? null;
   }, [competitionTeams, profile?.linkedLegacyPlayerId, profile?.participationType, user]);
-  const showMyMatches = canShowMyMatchesTab(user, profile, myCompetitionTeam, matches);
-  const myMatchRows = useMemo(() => buildMyMatchRows({
-    matches,
-    proposals: myMatchData.proposals,
-    history: myMatchData.history,
-    notifications: myMatchData.notifications,
-    teamId: myCompetitionTeam?.id ?? "",
-    currentUserId: user?.uid ?? "",
-    liveMatchIds
-  }), [liveMatchIds, matches, myCompetitionTeam?.id, myMatchData, user?.uid]);
-  const myMatchesApprovalCount = countPendingApprovals(myMatchRows);
-
-  useEffect(() => {
-    setMyMatchesLoading(true);
-    setMyMatchData({ proposals: [], history: [], notifications: [] });
-    return subscribeMyMatchResultData({
-      competitionId: activeCompetitionId,
-      teamId: myCompetitionTeam?.id ?? null,
-      userId: user?.uid ?? null,
-      matches
-    }, (data) => {
-      setMyMatchData(data);
-      setMyMatchesLoading(false);
-    });
-  }, [activeCompetitionId, matches, myCompetitionTeam?.id, user?.uid]);
+  const qualification = personalQualification(competition, myCompetitionTeam?.id);
+  const showMyMatches = canShowMyMatchesTab(user, profile, myCompetitionTeam, matches, Boolean(qualification));
+  const myMatchRows = useMemo(() => buildMyMatchRows(matches, myCompetitionTeam?.id, liveMatchIds),
+    [matches, myCompetitionTeam?.id, liveMatchIds]);
 
   useEffect(() => {
     if (activeTab === "my-matches" && !showMyMatches) {
@@ -377,15 +397,21 @@ export default function App() {
   );
   const savedFantasyTeamIdsKey = [...(savedFantasyRoster?.teamIds ?? [])].sort().join("\u0000");
   const savedFantasyCaptainTeamId = savedFantasyRoster?.captainTeamId ?? null;
-  const effectiveCompetitionTeamIdsKey = [...effectiveCompetitionTeamIds].sort().join("\u0000");
+  const fantasyTeams = useMemo(() => {
+    const pool = competition?.competitionStage === "setup"
+      ? confirmedFantasyTeams(teams, competition.id)
+      : competitionTeams;
+    return [...pool].sort((a, b) => a.name.localeCompare(b.name, "it", { numeric: true }));
+  }, [competition, competitionTeams, teams]);
+  const fantasyTeamIds = useMemo(() => fantasyTeams.map(team => team.id), [fantasyTeams]);
   const savedFantasyDraft = useMemo(() => {
-    const allowedTeamIds = new Set(effectiveCompetitionTeamIds);
+    const allowedTeamIds = new Set(fantasyTeamIds);
     const rosterDraft = draftFromRoster(savedFantasyRoster);
     const teamIds = rosterDraft.teamIds.filter((teamId) => allowedTeamIds.has(teamId));
 
     return buildFantasyDraft(teamIds, rosterDraft.captainTeamId);
   }, [
-    effectiveCompetitionTeamIdsKey,
+    fantasyTeamIds,
     savedFantasyCaptainTeamId,
     savedFantasyTeamIdsKey
   ]);
@@ -415,19 +441,24 @@ export default function App() {
 
   const teamWins = useMemo(() => getTeamWins(matches), [matches]);
   const fantasyRanking = useMemo(
-    () => buildFantasyRanking(rosters, competitionTeams, matches, competition ?? getDefaultSettings()),
-    [competition, competitionTeams, matches, rosters]
+    () => buildFantasyRanking(rosters, fantasyTeams, matches, competition ?? getDefaultSettings()),
+    [competition, fantasyTeams, matches, rosters]
   );
-  const lockClosed = competition?.fantasyLockAt ? new Date(competition.fantasyLockAt).getTime() <= Date.now() : false;
-  const fantasyOwnerId = user?.uid ?? null;
-  const competitionHasStarted = competition?.competitionStartAt ? new Date(competition.competitionStartAt).getTime() <= now : true;
+  const registrationDeadline = activeCompetitionId ? mainSettings?.registrationDeadlines?.[activeCompetitionId] : undefined;
+  const registrationsClosed = useDeadline(registrationDeadline, false);
+  const countdown = registrationDeadline && <RegistrationClock deadline={registrationDeadline} />;
+  const lockClosed = useDeadline(competition?.fantasyLockAt, false);
+  const competitionHasStarted = useDeadline(competition?.competitionStartAt, true);
   const canViewTournamentDetails = isAdmin || competitionHasStarted;
-  const canGenerateFinalStage = competition
-    ? competition.format === "groups"
-      ? !competition.finalStageGenerated && ((competition.competitionStage === "groups" && hasCompletedGroupStage(matches, competition) && hasCompletedShotoutPhase(competitionTeams, matches, competition)) || (competition.competitionStage === "shotout" && hasCompletedShotoutPhase(competitionTeams, matches, competition)))
-      : false
-    : false;
-  const shotoutPhaseComplete = competition ? hasCompletedShotoutPhase(competitionTeams, matches, competition) : false;
+  const shotoutPhaseComplete = useMemo(
+    () => Boolean(competition && hasCompletedShotoutPhase(competitionTeams, matches, competition)),
+    [competitionTeams, matches, competition]
+  );
+  const canGenerateFinalStage = competition?.format === "groups"
+    && !competition.finalStageGenerated
+    && shotoutPhaseComplete
+    && (competition.competitionStage === "shotout"
+      || (competition.competitionStage === "groups" && hasCompletedGroupStage(matches, competition)));
   const overallRows = useMemo(
     () =>
       [...competitionTeams]
@@ -451,9 +482,12 @@ export default function App() {
   const manualGroupDrawReady = competition
     ? competition.format !== "groups" || competition.groupDrawMode !== "manual" || isManualGroupDrawComplete(effectiveCompetitionTeamIds, competition.groupsCount, manualGroupAssignments)
     : false;
-  const pendingDrawTeams = competition?.format === "groups" && competition.groupDrawMode === "manual"
-    ? competitionTeams.filter((team) => !manualGroupAssignments[team.id])
-    : [];
+  const pendingDrawTeams = useMemo(
+    () => competition?.format === "groups" && competition.groupDrawMode === "manual"
+      ? competitionTeams.filter((team) => !manualGroupAssignments[team.id])
+      : [],
+    [competition?.format, competition?.groupDrawMode, competitionTeams, manualGroupAssignments]
+  );
   const currentDrawTeam = useMemo(
     () => pendingDrawTeams.find((team) => team.id === selectedDrawTeamId) ?? pendingDrawTeams[0] ?? null,
     [pendingDrawTeams, selectedDrawTeamId]
@@ -476,7 +510,7 @@ export default function App() {
       currentDraft: currentFantasyDraftRef.current,
       previousSavedDraft: fantasyBaselineRef.current,
       nextSavedDraft: savedFantasyDraft,
-      allowedTeamIds: effectiveCompetitionTeamIds,
+      allowedTeamIds: fantasyTeamIds,
       contextChanged,
       lockClosed
     });
@@ -493,7 +527,7 @@ export default function App() {
       setFantasyStep("teams");
     }
   }, [
-    effectiveCompetitionTeamIds,
+    fantasyTeamIds,
     fantasyContextKey,
     lockClosed,
     savedFantasyDraft
@@ -505,23 +539,30 @@ export default function App() {
     }
   }, [activeTab, isAdmin]);
 
+  // Resolve the initial page once per sign-in, never on a later roster update.
+  const entryReady = mainSettings !== null && competitionListReady && teamsReady;
   useEffect(() => {
-    if (!profile?.onboardingCompleted) {
+    if (!user) {
+      setEnteredUid(null);
       return;
     }
+    if (!profile?.onboardingCompleted || profile.uid !== user.uid || enteredUid === user.uid) return;
+    if (profile.participationType === "player" && !entryReady) return;
 
-    if (inviteId) {
-      navigateTo(profile.participationType === "player" ? "team" : "settings");
+    const destination = loginDestination({
+      participation: profile.participationType ?? null,
+      hasInvite: Boolean(inviteId),
+      hasTeam: Boolean(myTeam),
+      hasEdition: competitions.some((item) => item.id === activeCompetitionId && !item.archivedAt)
+    });
+    const requested = sessionStorage.getItem("post-participation-navigation");
+    const page = !inviteId && sharedHallId ? "hall-of-fame"
+      : !inviteId && requested === "team" && profile.participationType === "player" ? "team" : destination;
+    if (navigateTo(page, "overview")) {
       sessionStorage.removeItem("post-participation-navigation");
-      return;
+      setEnteredUid(user.uid);
     }
-    const destination = sessionStorage.getItem("post-participation-navigation");
-    if (destination === "team" || destination === "tournament") {
-      if (navigateTo(destination)) {
-        sessionStorage.removeItem("post-participation-navigation");
-      }
-    }
-  }, [profile?.onboardingCompleted]);
+  }, [user, profile, enteredUid, entryReady, inviteId, sharedHallId, myTeam, competitions, activeCompetitionId]);
 
   useEffect(() => {
     if (activeTab !== "tournament") {
@@ -559,6 +600,13 @@ export default function App() {
     } finally {
       setBusyAction(null);
     }
+  }
+
+  function cancelCompetitionEdit() {
+    setCreatingCompetition(false);
+    setCompetitionForm(competition ?? getDefaultSettings());
+    setAdminStep(0);
+    setError(null);
   }
 
   function startNewCompetition() {
@@ -603,10 +651,12 @@ export default function App() {
 
     try {
       await task();
+      return latestFantasyContextKeyRef.current === contextKey;
     } catch (actionError) {
       if (latestFantasyContextKeyRef.current === contextKey) {
         setError(actionError instanceof Error ? actionError.message : "Operazione non riuscita.");
       }
+      return false;
     } finally {
       setBusyAction(null);
     }
@@ -647,6 +697,13 @@ export default function App() {
   }
 
   async function handleSaveCompetition() {
+    if (!creatingCompetition && competition?.format === "groups"
+      && (competitionForm.championsEliminatedTeams ?? null) !== (competition.championsEliminatedTeams ?? null)
+      && (competition.finalStageGenerated || hasCompletedGroupStage(matches, competition))) {
+      setError("Il numero di squadre eliminate si può modificare fino alla conclusione del girone.");
+      return;
+    }
+
     const setupTeamIds = competitionForm.competitionStage === "setup" && competitionForm.id === activeCompetitionId
       ? eligibleCurrentTeams.map((team) => team.id)
       : competitionForm.teamIds;
@@ -662,6 +719,10 @@ export default function App() {
       winPoints: FANTASY_SCORING_RULES.winPoints,
       finalStageGenerated: creatingCompetition ? false : competitionForm.finalStageGenerated
     };
+    if (competition?.id === draft.id && matches.length && Boolean(competition.doubleShootout) !== Boolean(draft.doubleShootout)) {
+      setError("Per cambiare il formato con un calendario esistente, crea una nuova edizione.");
+      return;
+    }
     const structureChanged = hasCompetitionStructureChanged(competition, draft);
     const nextDraft: TournamentSettings = structureChanged
       ? {
@@ -671,7 +732,9 @@ export default function App() {
           visibleKnockoutRound: null
         }
       : draft;
-    const validationError = validateCompetitionConfiguration(nextDraft);
+    const validationError = validateCompetitionConfiguration(nextDraft)
+      ?? (nextDraft.format === "groups" && nextDraft.competitionStage !== "setup"
+        ? getChampionsEliminationError(nextDraft.championsEliminatedTeams, setupTeamIds.length) : null);
 
     if (validationError) {
       setError(validationError);
@@ -680,19 +743,20 @@ export default function App() {
 
     await runAction("save-competition", async () => {
       const savedCompetitionId = await saveCompetition(nextDraft);
-      setCreatingCompetition(false);
       setResultDrafts({});
       setFeedback(
         creatingCompetition
           ? "Competizione creata e attivata."
           : structureChanged
-            ? "Competizione aggiornata. Ora puoi rigenerare il calendario dalla tab Andamento."
+            ? "Competizione aggiornata. Ora puoi rigenerare il calendario da Calendario e andamento."
             : "Competizione aggiornata."
       );
 
-      if (!mainSettings.activeCompetitionId || mainSettings.activeCompetitionId !== savedCompetitionId) {
+      if (!mainSettings?.activeCompetitionId || mainSettings?.activeCompetitionId !== savedCompetitionId) {
         await setActiveCompetition(savedCompetitionId);
       }
+      setCreatingCompetition(false);
+      setAdminStep(0);
     });
   }
 
@@ -743,7 +807,7 @@ export default function App() {
         winPoints: FANTASY_SCORING_RULES.winPoints,
         finalStageGenerated: competition.format === "knockout"
       };
-      await saveCompetition(normalized);
+      if (!competition.doubleShootout && !competition.doubleQualification) await saveCompetition(normalized);
       await generateTournamentSchedule(normalized);
       setResultDrafts({});
       setFeedback(hasExistingSchedule ? "Calendario rigenerato con successo per la competizione attiva." : "Calendario generato con successo per la competizione attiva.");
@@ -808,7 +872,7 @@ export default function App() {
     }
 
     await runAction("advance-phase", async () => {
-      await advanceCompetitionPhase(competition, matches);
+      await advanceCompetitionPhase(competition);
       setFeedback(nextKnockoutRound ? `${currentKnockoutLabel} chiuso. Ora è visibile ${nextKnockoutLabel}.` : "Competizione segnata come conclusa.");
     });
   }
@@ -857,7 +921,7 @@ export default function App() {
       return;
     }
 
-    const allowedTeamIds = new Set(effectiveCompetitionTeamIds);
+    const allowedTeamIds = new Set(fantasyTeamIds);
     if (currentFantasyDraft.teamIds.some((teamId) => !allowedTeamIds.has(teamId))) {
       setError("La squadra Fanta contiene una squadra non valida per la competizione corrente.");
       return;
@@ -866,15 +930,17 @@ export default function App() {
     const serializedDraft = serializeFantasyDraft(currentFantasyDraft);
     const actionContextKey = `${user.uid}|${competition.id}`;
 
-    await runFantasyAction("save-fantasy", actionContextKey, async () => {
-      await saveFantasyRoster(competition.id, {
-        ownerId: user.uid,
-        displayName: profile?.displayName || user.displayName || user.email || "Giocatore",
-        teamIds: serializedDraft.teamIds,
-        captainTeamId: serializedDraft.captainTeamId
-      });
+    const roster = {
+      ownerId: user.uid,
+      displayName: profile?.displayName || user.displayName || user.email || "Giocatore",
+      teamIds: serializedDraft.teamIds,
+      captainTeamId: serializedDraft.captainTeamId
+    };
+    return runFantasyAction("save-fantasy", actionContextKey, async () => {
+      await saveFantasyRoster(competition.id, roster);
       if (latestFantasyContextKeyRef.current === actionContextKey) {
-        setFeedback("Squadra Fanta salvata.");
+        setRosters(previous => [...previous.filter(item => item.ownerId !== user.uid), roster]);
+        setFantasyStep("teams");
       }
     });
   }
@@ -895,16 +961,18 @@ export default function App() {
     });
   }
 
-  async function handleRolloverEdition() {
-    if (!competition) {
-      setError("Non c'è una competizione attiva da archiviare.");
-      return;
-    }
+  const rollover = competition?.competitionStage === "completed" && !competition.archivedAt
+    && hallOfFame !== null && !historyFailed && !hallOfFame.some((snapshot) => snapshot.competitionId === competition.id)
+    ? getEditionNumbers(competition)
+    : null;
 
+  async function handleRolloverEdition() {
+    if (!competition || !rollover) return;
+    const { current, next } = rollover;
     const confirmed = window.confirm(
-      "Confermi il passaggio alla 11ª edizione?\n\n" +
-      "La competizione attuale verrà archiviata come 10ª edizione mantenendo partite, risultati, classifiche e squadre Fanta. " +
-      "Verrà creato uno snapshot immutabile nella Hall of Fame e una nuova 11ª edizione vuota diventerà attiva."
+      `Archiviare la ${current}ª edizione e attivare la ${next}ª?\n\n` +
+      "I risultati e le squadre Fanta resteranno nello storico. I due podi saranno salvati nella Hall of Fame. " +
+      "La nuova edizione avrà le stesse regole e partirà senza iscrizioni."
     );
 
     if (!confirmed) {
@@ -916,13 +984,11 @@ export default function App() {
         competition,
         teams: competitionTeams,
         matches,
-        fantasyRanking,
-        currentEditionNumber: 10,
-        nextEditionNumber: 11
+        fantasyRanking
       });
       navigateTo("hall-of-fame");
       setCreatingCompetition(false);
-      setFeedback("10ª edizione archiviata. La 11ª edizione è ora attiva.");
+      setFeedback(`${current}ª edizione archiviata. La ${next}ª edizione è ora attiva.`);
     });
   }
 
@@ -961,6 +1027,12 @@ export default function App() {
     });
   }
 
+  function saveResult(...args: Parameters<typeof progress.submit>) {
+    setFeedback(null);
+    setError(null);
+    return progress.submit(...args);
+  }
+
   async function handleResultSave(match: Match) {
     if (!competition) {
       return;
@@ -968,16 +1040,15 @@ export default function App() {
 
     const draft = resultDrafts[match.id];
     const homeScore = Number(draft?.home);
-    const awayScore = Number(draft?.away);
     const winnerTeamId = draft?.winnerTeamId;
 
     if (match.stage === "shotout" && match.homeTeamId && !match.awayTeamId) {
-      if (Number.isNaN(homeScore)) {
+      if (!draft?.home?.trim() || !Number.isInteger(homeScore) || homeScore < 0) {
         setError("Inserisci il punteggio dello shoutout.");
         return;
       }
 
-      await runAction(`result-${match.id}`, async () => {
+      await saveResult(match.id, "save", async () => {
         await saveOfficialMatchResult({
           competitionId: competition.id,
           matchId: match.id,
@@ -990,7 +1061,7 @@ export default function App() {
           delete next[match.id];
           return next;
         });
-        setFeedback(`Punteggio shoutout salvato per ${match.homeTeamName}.`);
+        return `Punteggio shoutout salvato per ${match.homeTeamName}.`;
       });
       return;
     }
@@ -1000,50 +1071,20 @@ export default function App() {
       return;
     }
 
-    if (Number.isNaN(homeScore) || Number.isNaN(awayScore)) {
-      setError("Inserisci i bicchieri rimasti per entrambe le squadre.");
-      return;
-    }
-
-    const homeTeam = allTeamsById.get(match.homeTeamId ?? "");
-    const awayTeam = allTeamsById.get(match.awayTeamId ?? "");
-    if (!homeTeam || !awayTeam || homeTeam.playerIds.length !== 2 || awayTeam.playerIds.length !== 2) {
-      setError("Per salvare le statistiche entrambe le squadre devono avere due giocatori registrati.");
-      return;
-    }
-
-    setPendingResult({ match, homeScore, awayScore, winnerTeamId });
-  }
-
-  async function handleResultWithStats(
-    homePlayers: PlayerMatchStats[],
-    awayPlayers: PlayerMatchStats[]
-  ) {
-    if (!competition || !pendingResult) return;
-    const { match, homeScore, awayScore, winnerTeamId } = pendingResult;
-
-    await runAction(`result-${match.id}`, async () => {
+    await saveResult(match.id, "save", async () => {
       await saveOfficialMatchResult({
         competitionId: competition.id,
         matchId: match.id,
         winnerTeamId,
-        homeScore,
-        awayScore
-      });
-      await saveMatchStats({
-        competitionId: competition.id,
-        matchId: match.id,
-        winnerTeamId,
-        homePlayers,
-        awayPlayers
+        homeScore: null,
+        awayScore: null
       });
       setResultDrafts((current) => {
         const next = { ...current };
         delete next[match.id];
         return next;
       });
-      setPendingResult(null);
-      setFeedback(`Risultato salvato per ${match.homeTeamName} vs ${match.awayTeamName}.`);
+      return `Risultato salvato per ${match.homeTeamName} vs ${match.awayTeamName}.`;
     });
   }
 
@@ -1065,30 +1106,6 @@ export default function App() {
     });
   }
 
-  async function handleProposeMyMatch(matchId: string, homeScore: number, awayScore: number, winnerTeamId: string) {
-    if (!competition) return;
-    await runAction(`my-match-${matchId}`, async () => {
-      await proposeMatchResult({ competitionId: competition.id, matchId, homeScore, awayScore, winnerTeamId });
-      setFeedback("Proposta inviata. In attesa dell'approvazione avversaria.");
-    });
-  }
-
-  async function handleApproveMyMatch(matchId: string, proposalId: string) {
-    if (!competition) return;
-    await runAction(`my-match-${matchId}`, async () => {
-      await approveMatchResult({ competitionId: competition.id, matchId, proposalId });
-      setFeedback("Risultato approvato e pubblicato.");
-    });
-  }
-
-  async function handleRejectMyMatch(matchId: string, proposalId: string, rejectionReason: string) {
-    if (!competition) return;
-    await runAction(`my-match-${matchId}`, async () => {
-      await rejectMatchResult({ competitionId: competition.id, matchId, proposalId, rejectionReason });
-      setFeedback("Proposta rifiutata. È possibile inviare un nuovo risultato.");
-    });
-  }
-
   async function handleSetUserRole(targetUser: AppUser, nextRole: UserRole) {
     await runAction(`role-${targetUser.uid}`, async () => {
       await updateUserRole(targetUser.uid, nextRole);
@@ -1102,56 +1119,47 @@ export default function App() {
     });
   }
 
-  const groupedStandings = groupStandings.reduce<Record<string, typeof groupStandings>>((accumulator, row) => {
-    const key = row.groupId;
-    accumulator[key] = accumulator[key] ?? [];
-    accumulator[key].push(row);
-    return accumulator;
-  }, {});
+  const groupedStandings = useMemo(() => {
+    const groups: Record<string, typeof groupStandings> = {};
+    for (const row of groupStandings) (groups[row.groupId] ??= []).push(row);
+    return groups;
+  }, [groupStandings]);
 
-  const groupedGroupMatches = matches.filter((match) => match.stage === "group").reduce<Record<string, Match[]>>((accumulator, match) => {
-    const key = match.stageLabel;
-    accumulator[key] = accumulator[key] ?? [];
-    accumulator[key].push(match);
-    return accumulator;
-  }, {});
-
-  const shotoutMatches = matches.filter((match) => match.stage === "shotout");
-  const knockoutMatches = matches.filter((match) => match.stage === "knockout");
-  const knockoutRoundOrders = getKnockoutRoundOrders(knockoutMatches);
+  const { groupedGroupMatches, shotoutMatches, knockoutMatches, knockoutRoundOrders } = useMemo(() => {
+    const groupedGroupMatches: Record<string, Match[]> = {};
+    const shotoutMatches: Match[] = [];
+    const knockoutMatches: Match[] = [];
+    for (const match of matches) {
+      if (match.stage === "group") (groupedGroupMatches[match.stageLabel] ??= []).push(match);
+      if (match.stage === "shotout") shotoutMatches.push(match);
+      if (match.stage === "knockout") knockoutMatches.push(match);
+    }
+    return { groupedGroupMatches, shotoutMatches, knockoutMatches, knockoutRoundOrders: getKnockoutRoundOrders(knockoutMatches) };
+  }, [matches]);
   const currentKnockoutRound = competition?.competitionStage === "knockout" ? competition.visibleKnockoutRound ?? knockoutRoundOrders[0] ?? null : null;
   const viewedKnockoutRound = viewedPhase?.startsWith("ko-") ? Number(viewedPhase.replace("ko-", "")) : null;
   const visibleKnockoutMatches = viewedKnockoutRound ? knockoutMatches.filter((match) => match.roundOrder === viewedKnockoutRound) : [];
   const currentKnockoutLabel = getKnockoutRoundLabel(knockoutMatches, currentKnockoutRound);
-  const currentKnockoutRoundComplete = isKnockoutRoundComplete(knockoutMatches, currentKnockoutRound);
   const nextKnockoutRound = currentKnockoutRound ? knockoutRoundOrders.find((roundOrder) => roundOrder > currentKnockoutRound) ?? null : null;
   const nextKnockoutLabel = getKnockoutRoundLabel(knockoutMatches, nextKnockoutRound);
   const showKnockoutTabs = Boolean(competition && (competition.format === "knockout" || competition.finalStageGenerated || competition.competitionStage === "knockout" || competition.competitionStage === "completed"));
   const hasGeneratedSchedule = Boolean(competition && (matches.length > 0 || competition.competitionStage !== "setup"));
   const manualGroupDrawIncomplete = Boolean(competition && competition.format === "groups" && competition.groupDrawMode === "manual" && !manualGroupDrawReady);
+  const registrationOnly = competition?.competitionStage === "setup" && !competition.formatConfirmed && !hasGeneratedSchedule;
   const scheduleActionLabel = competition
     ? competition.format === "groups"
       ? hasGeneratedSchedule ? "Rigenera Calendario" : "Avvia Gironi"
       : hasGeneratedSchedule ? "Rigenera Tabellone" : "Avvia Tabellone"
     : "Genera Calendario";
-  const canResetCompetition = Boolean(competition && (matches.length > 0 || competition.competitionStage !== "setup"));
-  const publicWinnerName = competition?.competitionStage === "completed"
-    ? (() => {
-        const finalMatches = matches.filter((match) => match.stage === "knockout" && match.status === "completed");
-        if (finalMatches.length === 0) {
-          return null;
-        }
-
-        const lastMatch = finalMatches.reduce((latest, match) => (latest.roundOrder > match.roundOrder ? latest : match));
-        return competitionTeams.find((team) => team.id === lastMatch.winnerTeamId)?.name ?? "-";
-      })()
+  const publicWinnerName = useMemo(() => {
+    if (competition?.competitionStage !== "completed") return null;
+    const finalRound = knockoutRoundOrders[knockoutRoundOrders.length - 1];
+    const winnerId = resolveSeriesWinner(knockoutMatches.filter((match) => match.roundOrder === finalRound));
+    return winnerId ? competitionTeamsById.get(winnerId)?.name ?? "-" : null;
+  }, [competition?.competitionStage, competitionTeamsById, knockoutMatches, knockoutRoundOrders]);
+  const competitionSummaryLabel = competition && canViewTournamentDetails
+    ? getScheduleSummary(competition, competitionTeams)
     : null;
-  const competitionProgress = buildCompetitionProgress(competition, matches);
-  const competitionSummaryLabel = competition
-    ? canViewTournamentDetails
-      ? getScheduleSummary(competition, competitionTeams)
-      : "Dettagli visibili all'inizio della competizione"
-    : "Nessuna competizione attiva";
   const competitionName = competition?.name || competitions[0]?.name || "Fanta Beer Pong";
 
   function discardFantasyDraft() {
@@ -1191,6 +1199,7 @@ export default function App() {
       }
     }
 
+    if (tab === "admin" && adminStep === 0) setAdminTab("home");
     latestActiveTabRef.current = tab;
     setActiveTab(tab);
     if (nextTournamentTab) {
@@ -1239,7 +1248,18 @@ export default function App() {
     });
   }
 
-  if (loading) {
+  if (user && profile?.onboardingCompleted && enteredUid !== user.uid && entryError && !entryReady) {
+    return (
+      <div className="public-shell">
+        <div className="auth-wrapper" role="alert">
+          <p>Impossibile caricare le squadre dell’edizione.</p>
+          <button className="btn-primary" onClick={() => window.location.reload()}>Riprova</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (loading || (user && profile?.onboardingCompleted && enteredUid !== user.uid)) {
     return (
       <div className="public-shell">
         <div className="auth-wrapper fade-in" style={{ textAlign: 'center' }}>
@@ -1251,7 +1271,11 @@ export default function App() {
   }
 
   if (!user) {
-    return <PublicLanding competitionName={competitionName} winnerName={publicWinnerName} authPanel={<AccountAccessPanel />} />;
+    return <>
+      {competition && <SharedDirectory closed={registrationsClosed} competitionId={competition.id} />}
+      <PublicLanding competitionName={competitionName} winnerName={publicWinnerName} authPanel={<>{countdown}<AccountAccessPanel /></>} />
+    </>;
+
   }
 
   if (!profile) {
@@ -1270,18 +1294,7 @@ export default function App() {
 
   return (
     <div className={`modern-app ${mobileMenuOpen ? 'menu-open' : ''}`}>
-      {pendingResult ? (
-        <MatchStatsEditor
-          awayScore={pendingResult.awayScore}
-          awayTeam={allTeamsById.get(pendingResult.match.awayTeamId ?? "")!}
-          busy={busyAction === `result-${pendingResult.match.id}`}
-          homeScore={pendingResult.homeScore}
-          homeTeam={allTeamsById.get(pendingResult.match.homeTeamId ?? "")!}
-          match={pendingResult.match}
-          onCancel={() => setPendingResult(null)}
-          onSubmit={handleResultWithStats}
-        />
-      ) : null}
+      {competition && <SharedDirectory closed={registrationsClosed} competitionId={competition.id} />}
       {mobileMenuOpen && (
         <div className="mobile-overlay" onClick={() => setMobileMenuOpen(false)} />
       )}
@@ -1293,37 +1306,41 @@ export default function App() {
         isAdmin={isAdmin}
         isOpen={mobileMenuOpen}
         showMyMatches={showMyMatches}
-        teamRequestCount={ownedRequests.filter((request) => request.teamId === profile.activeTeamId).length}
-        myMatchesApprovalCount={myMatchesApprovalCount}
+        teamRequestCount={ownedRequests.filter((request) => request.teamId === myTeam?.id).length}
         participationType={profile.participationType ?? null}
-        roleLabel={profile.role}
+        roleLabel={isAdmin ? "Admin" : profile.role === "marker" ? "Segnapunti" : profile.participationType === "player" ? "Giocatore" : "Visitatore"}
         tournamentTab={tournamentTab}
         onClose={() => setMobileMenuOpen(false)}
         onLogout={() => void handleLogout()}
         onNavigate={navigateTo}
       />
 
-      <main className="modern-content">
+      <ResultContext.Provider value={progress.results}>
+      <TableContext.Provider value={competition}>
+      <TableAlerts.Provider value={{ announcements: tableAnnouncements,
+        dismiss: id => setTableAnnouncements(current => current.filter(item => item.id !== id)) }}>
+      <main className="modern-content" data-calendar={activeTab === "tournament" && tournamentTab === "calendar"} inert={mobileMenuOpen}>
         <AppHeader
-          canViewTournamentDetails={canViewTournamentDetails}
           competition={competition}
           competitionName={competitionName}
           competitionSummaryLabel={competitionSummaryLabel}
-          currentStep={competitionProgress.currentStep}
           lockClosed={lockClosed}
-          steps={competitionProgress.steps}
+          menuOpen={mobileMenuOpen}
           onOpenMenu={() => setMobileMenuOpen(true)}
         />
 
         <div className="page-container">
-          {inviteId && profile.participationType !== "player" && activeTab === "settings" && (
+          {(["team", "tournament", "registrations"].includes(activeTab) ||
+            (activeTab === "admin" && adminTab !== "teams")) && countdown}
+          {!registrationsClosed && inviteId && profile.participationType !== "player" && activeTab === "settings" && (
             <p className="stage-note">Per accettare l’invito, passa a Giocatore.</p>
           )}
           {feedback && <div className="feedback-banner success">{feedback}</div>}
           {error && <div className="feedback-banner error">{error}</div>}
 
           {activeTab === "tournament" && tournamentTab === "calendar" && tableAnnouncements.length > 0 && (
-            <div className="table-announcement-stack" aria-live="polite">
+            <details className="table-announcement-stack">
+              <summary aria-live="polite">Nuove assegnazioni ai tavoli ({tableAnnouncements.length})</summary>
               {tableAnnouncements.map((announcement) => (
                 <div className="table-announcement" key={announcement.id}>
                   <button
@@ -1333,14 +1350,26 @@ export default function App() {
                   >
                     ×
                   </button>
-                  <strong>Prossima partita · Tavolo {announcement.tableNumber}</strong>
-                  <span>{announcement.homeTeamName} contro {announcement.awayTeamName}</span>
+                  <strong>Live <TableBadge number={announcement.tableNumber} /></strong>
+                  <span>{announcement.homeTeamName}{announcement.awayTeamName && " contro " + announcement.awayTeamName}</span>
                 </div>
               ))}
-            </div>
+            </details>
           )}
 
-          {activeTab === "tournament" && (
+          {activeTab === "tournament-rules" && <TournamentRules />}
+          {activeTab === "tournament" && registrationOnly && (
+            <section className="glass-card">
+              <div className="glass-card-header">
+                <h2>{registrationsClosed ? "Iscrizioni chiuse" : "Iscrizioni aperte"}</h2>
+                <p>Il formato del torneo è ancora da definire.</p>
+              </div>
+              <button type="button" className="btn-primary" onClick={() => navigateTo("registrations")}>
+                Squadre iscritte · {teams.filter(team => isRegistration(team, activeCompetitionId)).length}
+              </button>
+            </section>
+          )}
+          {activeTab === "tournament" && !registrationOnly && (
             <TournamentTabContent
               tournamentTab={tournamentTab}
               competition={competition}
@@ -1359,12 +1388,12 @@ export default function App() {
               knockoutMatches={knockoutMatches}
               groupedGroupMatches={groupedGroupMatches}
               groupedStandings={groupedStandings}
+              myTeamId={myCompetitionTeam?.id}
               overallRows={overallRows}
               canScoreMatches={canScoreMatches}
               isAdmin={isAdmin}
               canViewTournamentDetails={canViewTournamentDetails}
               busyAction={busyAction}
-              now={now}
               resultDrafts={resultDrafts}
               visibleKnockoutMatches={visibleKnockoutMatches}
               viewedKnockoutRound={viewedKnockoutRound}
@@ -1375,12 +1404,31 @@ export default function App() {
               teamRosterText={teamRosterText}
               liveMatchIds={liveMatchIds}
               onSaveQualificationScore={handleSaveQualificationScore}
+              onLeagueDraw={async teamId => {
+                if (!competition) return;
+                if (competition.competitionStage === "setup") {
+                  setBusyAction("league-draw");
+                  setError(null);
+                  try {
+                    return await drawLeagueTeam(competition.id, competitionTeams, teamId);
+                  } finally {
+                    setBusyAction(null);
+                  }
+                }
+                await runAction("league-draw", async () => {
+                  await drawLeagueTeam(competition.id, competitionTeams, teamId);
+                });
+              }}
+              onShootout={action => runAction("shootout", async () => {
+                if (competition) await updateShootout(competition.id, action);
+              })}
             />
           )}
           {activeTab === "fantasy" && (
             <FantasyTabContent
+              key={fantasyContextKey}
               competition={competition}
-              competitionTeams={competitionTeams}
+              competitionTeams={fantasyTeams}
               lockClosed={lockClosed}
               selectedTeamIds={selectedTeamIds}
               selectedFantasyTeams={selectedFantasyTeams}
@@ -1394,22 +1442,13 @@ export default function App() {
               onStepChange={setFantasyStep}
               onToggleFantasyPick={toggleFantasyPick}
               onCaptainChange={selectFantasyCaptain}
-              onSaveFantasyTeam={() => void handleSaveFantasyTeam()}
+              onSaveFantasyTeam={handleSaveFantasyTeam}
               onDeleteFantasyTeam={() => void handleDeleteFantasyTeam()}
               teamRosterText={teamRosterText}
             />
           )}
           {activeTab === "my-matches" && showMyMatches && (
-            <MyMatchesPage
-              rows={myMatchRows}
-              activeFilter={myMatchesFilter}
-              loading={myMatchesLoading}
-              busyAction={busyAction}
-              onFilterChange={setMyMatchesFilter}
-              onPropose={(matchId, homeScore, awayScore, winnerTeamId) => void handleProposeMyMatch(matchId, homeScore, awayScore, winnerTeamId)}
-              onApprove={(matchId, proposalId) => void handleApproveMyMatch(matchId, proposalId)}
-              onReject={(matchId, proposalId, reason) => void handleRejectMyMatch(matchId, proposalId, reason)}
-            />
+            <MyMatchesPage rows={myMatchRows} qualification={qualification} />
           )}
           {activeTab === "fantasy-ranking" && (
             <FantasyRankingPage
@@ -1419,81 +1458,114 @@ export default function App() {
             />
           )}
           {activeTab === "fantasy-points" && <FantasyScoringPage />}
-          {activeTab === "hall-of-fame" && <HallOfFamePage snapshots={hallOfFame} />}
-          {activeTab === "team" && profile.participationType === "player" && <TeamPage key={activeCompetitionId} competitionId={activeCompetitionId} teams={teams} inviteId={inviteId} ownedRequests={ownedRequests} />}
-          {activeTab === "profile" && <ProfilePage />}
+          {activeTab === "hall-of-fame" && (
+            <HallOfFamePage
+              snapshots={hallOfFame}
+              sharedId={sharedHallId}
+              origin={window.location.origin}
+              failed={historyFailed}
+              onRetry={() => setHistoryAttempt((attempt) => attempt + 1)}
+            />
+          )}
+          {activeTab === "registrations" && (activeCompetitionId ? (
+            <RegistrationList key={activeCompetitionId} competitionId={activeCompetitionId} teams={teams} sources={pastTeams} />
+          ) : <p>Nessuna edizione attiva.</p>)}
+          {activeTab === "team" && profile.participationType === "player" && (
+            <TeamPage
+              closed={registrationsClosed}
+              key={user.uid + ":" + activeCompetitionId}
+              competitionId={activeCompetitionId}
+              team={myTeam}
+              sources={pastTeams}
+              teams={teams}
+              inviteId={inviteId}
+              ownedRequests={ownedRequests}
+            />
+          )}
+          {activeTab === "profile" && <ProfilePage key={user.uid} teams={teams} editions={competitions}
+            players={players} activeId={activeCompetitionId} matches={matches} ready={entryReady} />}
           {activeTab === "settings" && <SettingsPage onBecamePlayer={() => navigateTo("team")} />}
           {activeTab === "help" && <HelpPage />}
-          {activeTab === "admin-links" && isAdmin && <LegacyLinkRequestsAdminPage />}
+          {activeTab === "admin-links" && isAdmin && (
+            <>
+              {activeCompetitionId && <HistoryAdmin key={activeCompetitionId} id={activeCompetitionId} teams={teams} sources={pastTeams} />}
+              <LegacyLinkRequestsAdminPage />
+            </>
+          )}
 
           {activeTab === "admin" && isAdmin && (
-            <AdminTabContent
-              adminTab={adminTab}
-              setAdminTab={setAdminTab}
-              adminStep={adminStep}
-              setAdminStep={setAdminStep}
-              competition={competition}
-              creatingCompetition={creatingCompetition}
-              startNewCompetition={startNewCompetition}
-              competitionForm={competitionForm}
-              setCompetitionForm={setCompetitionForm}
-              handleSaveCompetition={handleSaveCompetition}
-              competitions={competitions}
-              activeCompetitionId={activeCompetitionId}
-              handleActivateCompetition={handleActivateCompetition}
-              canRolloverEdition={Boolean(
-                competition
-                && competition.competitionStage === "completed"
-                && !hallOfFame.some((snapshot) => snapshot.competitionId === competition.id)
-              )}
-              handleRolloverEdition={handleRolloverEdition}
-              busyAction={busyAction}
-              formatDateTime={formatDateTime}
-              toDateTimeLocalValue={toDateTimeLocalValue}
-              fromDateTimeLocalValue={fromDateTimeLocalValue}
-              manualGroupDrawIncomplete={manualGroupDrawIncomplete}
-              hasGeneratedSchedule={hasGeneratedSchedule}
-              handleGenerateSchedule={handleGenerateSchedule}
-              handleStartTournament={handleStartTournament}
-              matches={matches}
-              scheduleActionLabel={scheduleActionLabel}
-              manualGroupDrawReady={manualGroupDrawReady}
-              pendingDrawTeams={pendingDrawTeams}
-              shotoutMatches={shotoutMatches}
-              canGenerateFinalStage={canGenerateFinalStage}
-              handleGenerateFinalStage={handleGenerateFinalStage}
-              knockoutRoundOrders={knockoutRoundOrders}
-              knockoutMatches={knockoutMatches}
-              handleAdvanceKnockoutPhase={handleAdvanceKnockoutPhase}
-              canResetCompetition={canResetCompetition}
-              handleResetCompetition={handleResetCompetition}
-              shotoutPhaseComplete={shotoutPhaseComplete}
-              currentDrawTeam={currentDrawTeam}
-              selectedDrawTeamId={selectedDrawTeamId}
-              setSelectedDrawTeamId={setSelectedDrawTeamId}
-              manualDrawGroupId={manualDrawGroupId}
-              setManualDrawGroupId={setManualDrawGroupId}
-              availableManualDrawGroups={availableManualDrawGroups}
-              handleAssignCurrentTeamToGroup={handleAssignCurrentTeamToGroup}
-              manualGroupDrawStatus={manualGroupDrawStatus}
-              competitionTeams={competitionTeams}
-              competitionTeamsById={competitionTeamsById}
-              handleResetGroupDraw={handleResetGroupDraw}
-              playerForm={playerForm}
-              setPlayerForm={setPlayerForm}
-              handlePlayerImageChange={handlePlayerImageChange}
-              handleSavePlayer={handleSavePlayer}
-              players={players}
-              deletePlayerAction={deletePlayerAction}
-              teams={teams}
-              handleExcludeTeam={handleExcludeTeam}
-              users={users}
-              currentUserId={user?.uid}
-              handleSetUserRole={handleSetUserRole}
-            />
+            <Suspense fallback={<p role="status">Caricamento pannello admin…</p>}>
+              <AdminTabContent
+                registrationDeadline={registrationDeadline}
+                adminTab={adminTab}
+                setAdminTab={setAdminTab}
+                adminStep={adminStep}
+                setAdminStep={setAdminStep}
+                competition={competition}
+                creatingCompetition={creatingCompetition}
+                startNewCompetition={startNewCompetition}
+                cancelCompetitionEdit={cancelCompetitionEdit}
+                openLinks={() => navigateTo("admin-links")}
+                competitionForm={competitionForm}
+                setCompetitionForm={setCompetitionForm}
+                handleSaveCompetition={handleSaveCompetition}
+                competitions={competitions}
+                activeCompetitionId={activeCompetitionId}
+                handleActivateCompetition={handleActivateCompetition}
+                rollover={rollover}
+                handleRolloverEdition={handleRolloverEdition}
+                busyAction={busyAction}
+                formatDateTime={formatDateTime}
+                toDateTimeLocalValue={toDateTimeLocalValue}
+                fromDateTimeLocalValue={fromDateTimeLocalValue}
+                manualGroupDrawIncomplete={manualGroupDrawIncomplete}
+                hasGeneratedSchedule={hasGeneratedSchedule}
+                handleGenerateSchedule={handleGenerateSchedule}
+                handleStartTournament={handleStartTournament}
+                matches={matches}
+                scheduleActionLabel={scheduleActionLabel}
+                manualGroupDrawReady={manualGroupDrawReady}
+                pendingDrawTeams={pendingDrawTeams}
+                shotoutMatches={shotoutMatches}
+                canGenerateFinalStage={canGenerateFinalStage}
+                handleGenerateFinalStage={handleGenerateFinalStage}
+                knockoutRoundOrders={knockoutRoundOrders}
+                knockoutMatches={knockoutMatches}
+                handleAdvanceKnockoutPhase={handleAdvanceKnockoutPhase}
+                canResetCompetition={hasGeneratedSchedule || Boolean((competition?.doubleShootout || competition?.doubleQualification) && Object.keys(competition.shootoutAttempts ?? {}).length)}
+                handleResetCompetition={handleResetCompetition}
+                shotoutPhaseComplete={shotoutPhaseComplete}
+                currentDrawTeam={currentDrawTeam}
+                selectedDrawTeamId={selectedDrawTeamId}
+                setSelectedDrawTeamId={setSelectedDrawTeamId}
+                manualDrawGroupId={manualDrawGroupId}
+                setManualDrawGroupId={setManualDrawGroupId}
+                availableManualDrawGroups={availableManualDrawGroups}
+                handleAssignCurrentTeamToGroup={handleAssignCurrentTeamToGroup}
+                manualGroupDrawStatus={manualGroupDrawStatus}
+                competitionTeams={competitionTeams}
+                competitionTeamsById={competitionTeamsById}
+                handleResetGroupDraw={handleResetGroupDraw}
+                playerForm={playerForm}
+                setPlayerForm={setPlayerForm}
+                handlePlayerImageChange={handlePlayerImageChange}
+                handleSavePlayer={handleSavePlayer}
+                players={players}
+                deletePlayerAction={deletePlayerAction}
+                teams={teams}
+                handleExcludeTeam={handleExcludeTeam}
+                users={users}
+                currentUserId={user?.uid}
+                handleSetUserRole={handleSetUserRole}
+              />
+            </Suspense>
           )}
         </div>
       </main>
+      </TableAlerts.Provider>
+      </TableContext.Provider>
+      <ResultNotices {...progress} />
+      </ResultContext.Provider>
     </div>
   );
 }

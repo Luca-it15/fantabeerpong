@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { InstallApp } from "../app/InstallApp";
 import { FantasyScoringPage } from "../app/FantasyScoringPage";
 
 type PublicLandingProps = {
@@ -12,23 +13,30 @@ export function PublicLanding({ competitionName, winnerName, authPanel }: Public
 
   return (
     <div className="public-shell">
-      <div className="auth-wrapper fade-in" style={{ maxWidth: 1120 }}>
-        <div className="auth-header">
-          <div className="brand-icon" style={{ margin: "0 auto 16px auto", width: 64, height: 64 }}>
-            <img src="/logo.png" alt="Caffe de la Paix Fanta Beer Pong Logo" style={{ width: "100%", height: "100%", objectFit: "contain", filter: "drop-shadow(0 4px 6px rgba(0,0,0,0.1))" }} />
+      <div className={`auth-wrapper fade-in ${tab === "points" ? "show-points" : ""}`}>
+        <header className="landing-brand">
+          <img src="/icon-192.png" alt="Caffè de la Paix" />
+          <div>
+            {competitionName !== "Fanta Beer Pong" && <p>Fanta Beer Pong</p>}
+            <h1>{competitionName}</h1>
+            {winnerName && <p className="winner">Vincitore: {winnerName}</p>}
           </div>
-          <h1 style={{ fontSize: "2rem", color: "var(--accent)", fontWeight: "600", textShadow: "0 1px 2px rgba(0,0,0,0.2)" }}>{competitionName}</h1>
-          {winnerName && <p style={{ color: "var(--text-muted)", marginTop: 8 }}>Vincitore: {winnerName}</p>}
-          <p style={{ color: "var(--text-muted)" }}>Per creare la squadra Fanta Beer Pong devi accedere o registrarti. Senza login puoi solo consultare le regole del punteggio.</p>
-        </div>
-
-        <div className="segmented-control" style={{ marginBottom: 24 }}>
-          <button className={tab === "auth" ? "active" : ""} onClick={() => setTab("auth")} type="button">Accedi</button>
-          <button className={tab === "points" ? "active" : ""} onClick={() => setTab("points")} type="button">Punteggi</button>
-        </div>
-
-        {tab === "auth" && authPanel}
-        {tab === "points" && <FantasyScoringPage />}
+        </header>
+        {tab === "auth" ? (
+          <>
+            {authPanel}
+            <div className="landing-actions">
+              <button className="btn-ghost" onClick={() => setTab("points")} type="button">Punteggi Fanta</button>
+              <a className="btn-ghost" href="#iscrizioni">Squadre iscritte</a>
+              <InstallApp />
+            </div>
+          </>
+        ) : (
+          <>
+            <button type="button" className="btn-ghost" onClick={() => setTab("auth")}>← Torna all’accesso</button>
+            <FantasyScoringPage />
+          </>
+        )}
       </div>
     </div>
   );

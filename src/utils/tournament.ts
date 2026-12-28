@@ -1,3 +1,5 @@
+import { rankLeague } from "../domain/tournament/leagueDraw";
+import { restBonuses, leagueDescription, leagueEliminations, PLAYOFF_TEAM_COUNTS, CHAMPIONS_TEAM_COUNTS, getChampionsEliminationError, getChampionsQualifiedCount } from "../domain/tournament/championsLeague";
 import type {
   GroupStanding,
   KnockoutGenerationResult,
@@ -10,17 +12,10 @@ import type {
   TournamentSettings
 } from "../types/domain";
 import {
-  applyGroupDrawAssignments,
-  assignTeamToRandomGroup,
   generateGroupAssignments,
-  getDefaultSettings,
-  getGroupCapacityMap,
-  getGroupDrawStatus,
-  getGroupLabel,
-  getGroupLabels,
-  isManualGroupDrawComplete,
-  sanitizeGroupDrawAssignments
+  getGroupLabels
 } from "../domain/tournament/groups";
+import { resolveSeriesWinner } from "../domain/tournament/series";
 import { assignMatchesToTables } from "../domain/tournament/tables";
 
 export {
@@ -75,12 +70,6 @@ type ResetMatchCore = Pick<
   | "tableNumber"
   | "tableOrder"
 >;
-
-type MiniStanding = {
-  wins: number;
-  scored: number;
-  conceded: number;
-};
 
 function shuffle<T>(items: T[]): T[] {
   const copy = [...items];
@@ -137,51 +126,6 @@ function compareTeamsByFallback(left: Pick<GroupStanding, "teamName">, right: Pi
   return left.teamName.localeCompare(right.teamName, "it");
 }
 
-function createMiniStanding(): MiniStanding {
-  return { wins: 0, scored: 0, conceded: 0 };
-}
-
-function accumulateMiniStandings(matches: Match[], teamIds: Set<string>): Map<string, MiniStanding> {
-  const standings = new Map<string, MiniStanding>();
-  teamIds.forEach((teamId) => standings.set(teamId, createMiniStanding()));
-
-  matches.forEach((match) => {
-    if (!match.homeTeamId || !match.awayTeamId) {
-      return;
-    }
-
-    if (!teamIds.has(match.homeTeamId) || !teamIds.has(match.awayTeamId)) {
-      return;
-    }
-
-    const home = standings.get(match.homeTeamId) ?? createMiniStanding();
-    const away = standings.get(match.awayTeamId) ?? createMiniStanding();
-
-    if (match.status === "completed") {
-      const homeScore = match.homeScore ?? 0;
-      const awayScore = match.awayScore ?? 0;
-
-      home.scored += homeScore;
-      home.conceded += awayScore;
-      away.scored += awayScore;
-      away.conceded += homeScore;
-
-      if (match.winnerTeamId === match.homeTeamId) {
-        home.wins += 1;
-      }
-
-      if (match.winnerTeamId === match.awayTeamId) {
-        away.wins += 1;
-      }
-    }
-
-    standings.set(match.homeTeamId, home);
-    standings.set(match.awayTeamId, away);
-  });
-
-  return standings;
-}
-
 function getCompletedIndividualShotoutScores(matches: Match[], teamIds: Set<string>): Map<string, number> | null {
   const scores = new Map<string, number>();
 
@@ -201,52 +145,6 @@ function getCompletedIndividualShotoutScores(matches: Match[], teamIds: Set<stri
   });
 
   return teamIds.size > 0 && [...teamIds].every((teamId) => scores.has(teamId)) ? scores : null;
-}
-
-function getSeriesWinner(series: Match[]): string | null {
-  if (series.some((match) => match.status !== "completed")) {
-    return null;
-  }
-
-  const winCounter = new Map<string, number>();
-  const scoreCounter = new Map<string, number>();
-  let secondLegWinner: string | null = null;
-
-  for (const match of series) {
-    if (!match.homeTeamId || !match.awayTeamId || !match.winnerTeamId) {
-      return null;
-    }
-
-    winCounter.set(match.winnerTeamId, (winCounter.get(match.winnerTeamId) ?? 0) + 1);
-    scoreCounter.set(match.homeTeamId, (scoreCounter.get(match.homeTeamId) ?? 0) + (match.homeScore ?? 0));
-    scoreCounter.set(match.awayTeamId, (scoreCounter.get(match.awayTeamId) ?? 0) + (match.awayScore ?? 0));
-
-    if (match.leg === 2) {
-      secondLegWinner = match.winnerTeamId;
-    }
-  }
-
-  const [firstTeam, secondTeam] = [...scoreCounter.keys()];
-
-  if (!firstTeam || !secondTeam) {
-    return null;
-  }
-
-  const firstWins = winCounter.get(firstTeam) ?? 0;
-  const secondWins = winCounter.get(secondTeam) ?? 0;
-
-  if (firstWins !== secondWins) {
-    return firstWins > secondWins ? firstTeam : secondTeam;
-  }
-
-  const firstScore = scoreCounter.get(firstTeam) ?? 0;
-  const secondScore = scoreCounter.get(secondTeam) ?? 0;
-
-  if (firstScore !== secondScore) {
-    return firstScore > secondScore ? firstTeam : secondTeam;
-  }
-
-  return secondLegWinner;
 }
 
 function nextPowerOfTwo(value: number): number {
@@ -405,10 +303,6 @@ function buildGroupStageKnockoutSeedPairs(groupsCount: number): Array<[string, s
   }
 
   return pairs;
-}
-
-function isPowerOfTwo(value: number): boolean {
-  return value > 0 && (value & (value - 1)) === 0;
 }
 
 function generateBracketSlots(teamsCount: number): number[] {
@@ -633,7 +527,8 @@ export function resetCompetitionMatches(matches: Match[], settings: TournamentSe
 
   if (settings.format === "groups") {
     const groupMatches = resetGroupStageMatches(matches);
-    const knockoutMatches = generateGroupStageKnockoutMatches(settings.groupsCount, settings.matchMode);
+    const knockoutMatches = groupMatches.some(match => match.groupId === "Girone unico")
+      ? [] : generateGroupStageKnockoutMatches(settings.groupsCount, settings.matchMode);
     resetMatches = [...groupMatches, ...knockoutMatches];
   } else {
     resetMatches = resetKnockoutFromCurrentBracket(matches, settings.matchMode);
@@ -734,6 +629,10 @@ function buildBaseGroupStandings(teams: Team[], matches: Match[]): GroupStanding
       }
     });
 
+  for (const {teamId, credited} of restBonuses(matches)) {
+    const row = teamId && standings.get(teamId);
+    if (row && credited) row.points += 3;
+  }
   return [...standings.values()].map((standing) => ({
     ...standing,
     difference: standing.scored - standing.conceded,
@@ -744,10 +643,10 @@ function buildBaseGroupStandings(teams: Team[], matches: Match[]): GroupStanding
 function sortSingleGroupRows(
   rows: GroupStanding[],
   matches: Match[],
-  qualificationScores: Record<string, number>
+  qualificationScores: Record<string, number>,
+  qualifiedCount: number
 ): GroupStanding[] {
   const groupId = rows[0]?.groupId ?? "";
-  const groupMatches = matches.filter((match) => match.stage === "group" && match.groupId === groupId);
   const shotoutMatches = matches.filter((match) => match.stage === "shotout" && match.groupId === groupId);
   const seeded = [...rows].sort((left, right) => {
     if (right.points !== left.points) {
@@ -764,6 +663,7 @@ function sortSingleGroupRows(
   const ordered: GroupStanding[] = [];
 
   for (let index = 0; index < seeded.length; ) {
+    const tieStartIndex = index;
     const currentPoints = seeded[index].points;
     const currentQualificationScore = qualificationScores[seeded[index].teamId] ?? 0;
     const tieBlock: GroupStanding[] = [];
@@ -796,7 +696,7 @@ function sortSingleGroupRows(
           return compareTeamsByFallback(left, right);
         }).map((row) => ({ ...row, tieBreakLabel: "Shotout" })));
       } else {
-        ordered.push(...[...tieBlock].sort(compareTeamsByFallback).map((row) => ({ ...row, tieBreakLabel: "Shotout in attesa" })));
+        ordered.push(...tieBlock.map(row => ({ ...row, tieBreakLabel: tieStartIndex < qualifiedCount ? "Shotout in attesa" : null })));
       }
       continue;
     }
@@ -855,7 +755,9 @@ export function getMatchStageSortOrder(stage: MatchStage): number {
   return matchStageOrder[stage] ?? 99;
 }
 
-export function getRequiredShotoutGroups(teams: Team[], matches: Match[], settings: TournamentSettings): ShotoutGroup[] {
+type ShotoutSettings = Pick<TournamentSettings, "format" | "qualificationScores" | "championsEliminatedTeams">;
+
+export function getRequiredShotoutGroups(teams: Team[], matches: Match[], settings: ShotoutSettings): ShotoutGroup[] {
   if (settings.format !== "groups" || !hasCompletedGroupStage(matches, settings)) {
     return [];
   }
@@ -868,6 +770,7 @@ export function getRequiredShotoutGroups(teams: Team[], matches: Match[], settin
   });
 
   return [...grouped.entries()].sort(([left], [right]) => left.localeCompare(right, "it")).flatMap(([groupId, rows]) => {
+    const qualifiedCount = getChampionsQualifiedCount(rows.length, settings.championsEliminatedTeams);
     const ordered = [...rows].sort((left, right) => {
       if (right.points !== left.points) {
         return right.points - left.points;
@@ -894,7 +797,7 @@ export function getRequiredShotoutGroups(teams: Team[], matches: Match[], settin
         tieBlock.push(ordered[index]);
         index += 1;
       }
-      if (tieBlock.length >= 2 && tieStartIndex < 16) {
+      if (tieBlock.length >= 2 && tieStartIndex < qualifiedCount) {
         groups.push({ groupId, stageLabel: `Shotout ${groupId}`, teamIds: tieBlock.map((row) => row.teamId) });
       }
     }
@@ -903,7 +806,7 @@ export function getRequiredShotoutGroups(teams: Team[], matches: Match[], settin
   });
 }
 
-export function synchronizeShotoutMatches(matches: Match[], teams: Team[], settings: TournamentSettings): Match[] {
+export function synchronizeShotoutMatches(matches: Match[], teams: Team[], settings: ShotoutSettings): Match[] {
   const keptMatches = matches.filter((match) => match.stage !== "shotout");
   const requiredGroups = getRequiredShotoutGroups(teams, matches, settings);
   if (requiredGroups.length === 0) {
@@ -932,6 +835,8 @@ export function synchronizeShotoutMatches(matches: Match[], teams: Team[], setti
 }
 
 export function hasCompletedShotoutPhase(teams: Team[], matches: Match[], settings: TournamentSettings): boolean {
+  if (settings.leagueDraws) return !computeGroupStandings(teams, matches, settings.qualificationScores,
+    settings.championsEliminatedTeams, settings.leagueDraws, settings.doubleQualification ? settings.shootoutAttempts : undefined).some(row => row.drawRequired && !row.drawNumber);
   const requiredGroups = getRequiredShotoutGroups(teams, matches, settings);
   if (requiredGroups.length === 0) {
     return true;
@@ -951,7 +856,10 @@ export function hasCompletedShotoutPhase(teams: Team[], matches: Match[], settin
 export function computeGroupStandings(
   teams: Team[],
   matches: Match[],
-  qualificationScores: Record<string, number> = {}
+  qualificationScores: Record<string, number> = {},
+  championsEliminatedTeams?: number | null,
+  draws?: Record<string, number>,
+  attempts?: TournamentSettings["shootoutAttempts"]
 ): GroupStanding[] {
   const grouped = new Map<string, GroupStanding[]>();
   buildBaseGroupStandings(teams, matches).forEach((standing) => {
@@ -962,13 +870,16 @@ export function computeGroupStandings(
 
   return [...grouped.entries()]
     .sort(([left], [right]) => left.localeCompare(right, "it"))
-    .flatMap(([, rows]) => sortSingleGroupRows(
+    .flatMap(([, rows]) => draws ? rankLeague(rows, qualificationScores, draws,
+      matches.filter(m => m.stage === "group" && m.groupId === rows[0].groupId).every(m => m.status === "completed"), attempts)
+      : sortSingleGroupRows(
       rows.map((row) => ({
         ...row,
         qualificationScore: qualificationScores[row.teamId] ?? 0
       })),
       matches,
-      qualificationScores
+      qualificationScores,
+      getChampionsQualifiedCount(rows.length, championsEliminatedTeams)
     ));
 }
 
@@ -1088,7 +999,7 @@ export function resolveKnockoutAdvancement(matches: Match[]): Match[] {
   for (const series of groupedSeries.values()) {
     const orderedSeries = [...series].sort((left, right) => left.leg - right.leg);
     const reference = orderedSeries[0];
-    const winner = reference.status === "bye" ? reference.homeTeamId || reference.awayTeamId : getSeriesWinner(orderedSeries);
+    const winner = reference.status === "bye" ? reference.homeTeamId || reference.awayTeamId : resolveSeriesWinner(orderedSeries);
 
     if (!winner || !reference.nextMatchId || !reference.nextSlot) {
       continue;
@@ -1149,7 +1060,7 @@ export function isKnockoutRoundComplete(matches: Match[], roundOrder: number | n
   const roundMatches = matches.filter((match) => match.stage === "knockout" && match.roundOrder === roundOrder);
   return roundMatches.length > 0 && roundMatches.every(isMatchResolved);
 }
-export function hasCompletedGroupStage(matches: Match[], settings: TournamentSettings): boolean {
+export function hasCompletedGroupStage(matches: Match[], settings: Pick<TournamentSettings, "format">): boolean {
   if (settings.format !== "groups") {
     return false;
   }
@@ -1190,7 +1101,6 @@ export function validateCompetitionConfiguration(settings: TournamentSettings): 
   if (settings.fantasyLockAt) {
     const lockTime = new Date(settings.fantasyLockAt).getTime();
     const startTime = new Date(settings.competitionStartAt).getTime();
-    const endTime = new Date(settings.competitionEndAt).getTime();
 
     if (lockTime > startTime) {
       return "La chiusura del mercato Fanta deve avvenire prima o in concomitanza con l'inizio della competizione.";
@@ -1201,6 +1111,7 @@ export function validateCompetitionConfiguration(settings: TournamentSettings): 
     if (settings.matchMode !== "single") {
       return "Il formato Champions prevede esclusivamente partite secche.";
     }
+    return getChampionsEliminationError(settings.championsEliminatedTeams);
   }
 
   return null;
@@ -1213,31 +1124,35 @@ export function validateTournamentSettings(settings: TournamentSettings, teamCou
     return configurationError;
   }
 
+  if (settings.doubleShootout && !PLAYOFF_TEAM_COUNTS.includes(teamCount)) return "Il doppio shootout richiede 30, 31 o 32 squadre.";
   if (teamCount < 2) {
     return "Seleziona almeno due squadre per la competizione.";
   }
 
   if (settings.format === "groups") {
-    if (teamCount !== 20) {
-      return "Il formato Champions richiede esattamente 20 squadre (3 partite ciascuna, 30 totali).";
+    if (!CHAMPIONS_TEAM_COUNTS.includes(teamCount)) {
+      return "Il formato Champions richiede 20, 30, 31 o 32 squadre.";
     }
+    return getChampionsEliminationError(settings.championsEliminatedTeams, teamCount);
   }
 
   return null;
 }
 
-export function getScheduleSummary(settings: TournamentSettings, teams: Team[]): string {
+export function getScheduleSummary(settings: TournamentSettings, teams: Team[]): string | null {
+  if (!settings.id || !settings.formatConfirmed) return null;
   const teamCount = teams.length;
-
-  if (!settings.id) {
-    return "Nessuna competizione attiva.";
-  }
+  if (settings.doubleShootout) return `Doppio shootout · ${teamCount} squadre · 2 × 60 s · 8 agli ottavi, 16 ai playoff${PLAYOFF_TEAM_COUNTS.includes(teamCount) ? `, ${teamCount - 24} eliminate` : ""}.`;
 
   if (settings.format === "knockout") {
     return `${teamCount} squadre, eliminazione diretta ${settings.matchMode === "double" ? "andata/ritorno" : "partita secca"}.`;
   }
 
-  return `${teamCount} squadre, girone unico da 3 partite ciascuna, 30 match totali; le prime 16 accedono direttamente agli ottavi, tutti a partita secca.`;
+  if (!CHAMPIONS_TEAM_COUNTS.includes(teamCount) || getChampionsEliminationError(settings.championsEliminatedTeams, teamCount)) {
+    return `${teamCount} squadre confermate, girone unico. La fase finale verrà definita quando il numero di squadre sarà compatibile con il formato.`;
+  }
+  const qualified = getChampionsQualifiedCount(teamCount, leagueEliminations(settings, teamCount));
+  return `${settings.doubleQualification ? "Qualificazioni 2 × 60 s · " : ""}${teamCount} squadre, girone unico con ${leagueDescription(teamCount, settings.leagueRounds31)}. Le prime ${qualified} accedono alla fase finale a partita secca.`;
 }
 
 

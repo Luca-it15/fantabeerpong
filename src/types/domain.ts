@@ -8,6 +8,7 @@ export type CompetitionStage = "setup" | "groups" | "shotout" | "knockout" | "co
 export type GroupDrawMode = "automatic" | "manual";
 
 export interface MainSettings {
+  registrationDeadlines?: Record<string, string>;
   activeCompetitionId: string | null;
 }
 
@@ -38,15 +39,19 @@ export interface TournamentSettings {
   sourceCompetitionId?: string | null;
   archivedAt?: string | null;
   format: TournamentFormat;
+  formatConfirmed?: boolean;
   matchMode: MatchMode;
   groupsCount: number;
   groupDrawMode: GroupDrawMode;
   groupDrawAssignments: Record<string, string>;
   teamsAdvancing: number;
+  championsEliminatedTeams?: number | null;
   competitionStartAt: string | null;
   competitionEndAt: string | null;
   fantasyLockAt: string | null;
+  fantasyLockAtTimestamp?: unknown;
   tableCount: number;
+  tableColors?: Record<string, string>;
   tournamentStartedAt: string | null;
   activeMatchIdsByTable: Record<string, string>;
   competitionStage: CompetitionStage;
@@ -58,6 +63,12 @@ export interface TournamentSettings {
   captainMultiplier: number;
   winPoints: number;
   finalStageGenerated: boolean;
+  leagueDraws?: Record<string, number>;
+  leagueRounds31?: 2 | 3 | 4;
+  doubleQualification?: boolean;
+  doubleShootout?: boolean;
+  shootoutAttempts?: Record<string, { first?: number; second?: number }>;
+  shootoutTimers?: Record<string, { teamId: string; round: number; end: number }>;
   qualificationScores: Record<string, number>;
   createdAt?: string;
   updatedAt?: string;
@@ -167,6 +178,8 @@ export interface GroupStanding {
   difference: number;
   qualificationScore: number;
   tieBreakLabel: string | null;
+  drawRequired?: boolean;
+  drawNumber?: number;
 }
 
 export interface FantasyRankingRow {
@@ -174,7 +187,7 @@ export interface FantasyRankingRow {
   displayName: string;
   points: number;
   captainTeamId: string | null;
-  picks: Team[];
+  picks: Array<Team & { fantasyPoints: number; fantasyAdjustments?: Array<{ label: string; points: number }> }>;
 }
 
 export interface HallOfFamePlayerSnapshot {

@@ -112,81 +112,8 @@ export function isMatchInPlayablePhase(match: Match, settings: TournamentSetting
   return false;
 }
 
-function isConcretePlayableMatch(match: Match, settings: TournamentSettings) {
-  return isMatchInPlayablePhase(match, settings)
-    && match.status === "scheduled"
-    && Boolean(match.homeTeamId)
-    && (match.stage === "shotout" || Boolean(match.awayTeamId));
-}
-
-function hasTeamConflict(match: Match, occupiedTeams: Set<string>) {
-  return Boolean(
-    (match.homeTeamId && occupiedTeams.has(match.homeTeamId))
-    || (match.awayTeamId && occupiedTeams.has(match.awayTeamId))
-  );
-}
-
-function occupyMatchTeams(match: Match, occupiedTeams: Set<string>) {
-  if (match.homeTeamId) occupiedTeams.add(match.homeTeamId);
-  if (match.awayTeamId) occupiedTeams.add(match.awayTeamId);
-}
-
-export function selectActiveMatchesByTable(
-  matches: Match[],
-  settings: TournamentSettings,
-  current: Record<string, string>
-): Record<string, string> {
-  if (
-    !settings.tournamentStartedAt
-    || settings.competitionStage === "setup"
-    || settings.competitionStage === "completed"
-    || !isPositiveInteger(settings.tableCount)
-  ) {
-    return {};
-  }
-
-  const byId = new Map(matches.map((match) => [match.id, match]));
-  const active: Record<string, string> = {};
-  const selectedIds = new Set<string>();
-  const occupiedTeams = new Set<string>();
-
-  for (let table = 1; table <= settings.tableCount; table += 1) {
-    const key = String(table);
-    const matchId = current[key];
-    const candidate = matchId ? byId.get(matchId) : undefined;
-    if (
-      !candidate
-      || selectedIds.has(candidate.id)
-      || !isConcretePlayableMatch(candidate, settings)
-      || hasTeamConflict(candidate, occupiedTeams)
-    ) {
-      continue;
-    }
-    candidate.tableNumber = table;
-    active[key] = candidate.id;
-    selectedIds.add(candidate.id);
-    occupyMatchTeams(candidate, occupiedTeams);
-  }
-
-  const waitingQueue = [...matches].sort(compareQueue);
-  for (let table = 1; table <= settings.tableCount; table += 1) {
-    const key = String(table);
-    if (active[key]) continue;
-    const candidate = waitingQueue.find((match) => (
-        !selectedIds.has(match.id)
-        && isConcretePlayableMatch(match, settings)
-        && !hasTeamConflict(match, occupiedTeams)
-      ));
-    if (!candidate) continue;
-    candidate.tableNumber = table;
-    candidate.tableOrder = candidate.pairOrder;
-    active[key] = candidate.id;
-    selectedIds.add(candidate.id);
-    occupyMatchTeams(candidate, occupiedTeams);
-  }
-
-  return active;
-}
+// Browser phase transitions and server result saves use the same queue.
+export { selectServerActiveMatchesByTable as selectActiveMatchesByTable } from "../../../functions/src/tournamentTableEngine";
 
 export function isMatchLive(matchId: string, activeMap: Record<string, string>): boolean {
   return Object.values(activeMap).includes(matchId);

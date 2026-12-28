@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  confirmedFantasyTeams,
   buildFantasyDraft,
   canOpenFantasyStep,
   draftFromRoster,
@@ -190,8 +191,23 @@ describe("fantasy wizard draft rules", () => {
     expect(getFantasySaveStatus(true, true, 2, 2, "a"))
       .toBe("Modifiche non salvate. Salva per renderle definitive.");
     expect(getFantasySaveStatus(false, false, 2, 2, "a"))
-      .toBe("Roster pronto da salvare");
+      .toBe("Formazione pronta da salvare");
     expect(getFantasySaveStatus(false, true, 2, 2, "a"))
-      .toBe("Roster salvato");
+      .toBe("Formazione salvata");
   });
+});
+
+it("offers all confirmed registrations before the draw, independently of the five roster slots", () => {
+  const pair = { competitionId: "current", status: "complete", registrationStatus: "confirmed" } as const;
+  const pairs = Array.from({ length: 5 }, () => pair);
+  const solo = { ...pair, status: "recruiting" } as const;
+  const confirmed = [...pairs, ...Array.from({ length: 6 }, () => solo)];
+  expect(confirmedFantasyTeams([
+    ...confirmed,
+    { ...pair, registrationStatus: "pending" },
+    { ...solo, registrationStatus: "pending" },
+    { ...pair, competitionId: "past" },
+    { ...pair, status: "archived" },
+    { ...pair, status: "excluded" }
+  ], "current")).toEqual(confirmed);
 });

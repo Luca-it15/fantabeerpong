@@ -1,0 +1,67 @@
+.champions-edition-settings {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  border: 1px solid #9ed5cf;
+  border-radius: 14px;
+  background: #edf9f7;
+  color: #093e46;
+}
+.champions-edition-settings select { max-width: 100%; }
+.tournament-preview {
+  grid-column: 1 / -1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  margin-top: 16px;
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--border-light);
+  border-radius: 16px;
+}
+
+.tournament-preview > header h3 { margin: 0 0 4px; }
+.tournament-preview > header p { margin: 0; color: var(--text-muted); }
+.tournament-preview > .stage-note { margin: 0; }
+.tournament-preview-count { max-width: 250px; font-size: .9rem; }
+
+.tournament-preview-stats, .tournament-preview-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tournament-preview-stats { list-style: none; margin: 0; padding: 0; }
+.tournament-preview-stats li {
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  padding: 8px 12px;
+}
+
+.tournament-preview-result {
+  display: grid;
+  gap: 4px;
+  padding: 12px 16px;
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  background: var(--accent-soft);
+}
+
+.tournament-preview-result span { font-size: .88rem; }
+
+.qualification-option { display:flex; align-items:center; gap:10px; padding:12px 0; font-weight:700; cursor:pointer; }
+.qualification-option input[type=checkbox] { width:21px; height:21px; margin:0; accent-color:#10787b; }
+.simulation-mode { min-width:0; padding:0; margin:0; border:0; }
+.simulation-mode legend { padding:0; margin-bottom:10px; font-weight:750; }
+.simulation-mode > div { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+.simulation-mode label {
+  display:flex; align-items:center; gap:10px; padding:12px; cursor:pointer;
+  border:1px solid var(--border-light); border-radius:12px;
+}
+.simulation-mode label[data-selected=true] { border-color:#10787b; background:#e4f7f4; color:#084f58; }
+.simulation-mode input[type=radio] { flex:none; width:18px; height:18px; margin:0; accent-color:#10787b; }
+.simulation-mode small { display:block; line-height:1.35; margin-top:3px; }
+.simulation-mode p { margin:8px 0 0; }
+@media (max-width:620px) { .simulation-mode > div { grid-template-columns:1fr; } }

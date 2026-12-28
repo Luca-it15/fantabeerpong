@@ -8,3 +8,10 @@ functions/lib/
 *.log
 .tmp-chrome-*/
 ui-verification*.png
+*.tsbuildinfo
+/vite.config.js
+/vite.config.d.ts
+/ts-error.txt
+/Fanta-Beer-Pong.zip
+/qa-ed4-*.jsonl
+/reports/

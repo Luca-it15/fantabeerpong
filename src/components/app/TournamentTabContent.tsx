@@ -1,6 +1,13 @@
+import { DoubleShootout } from "../../features/matches/DoubleShootout";
+import type { ShootoutAction } from "../../services/tournamentService";
+import { LeagueStandings } from "../../features/matches/LeagueStandings";
+import { LiveTables } from "../../features/matches/LiveTables";
 import { useEffect, useState } from "react";
-import { KnockoutBracket } from "../KnockoutBracket";
+import { FixtureCard, FixtureSchedule } from "../../features/matches/FixtureSchedule";
+import { MatchHeading } from "../../features/matches/MatchBoard";
+import { bracketPositions, KnockoutBracket } from "../KnockoutBracket";
 import { ShotoutBoard } from "../ShotoutBoard";
+import { leagueEliminations, getChampionsQualifiedCount, getQualificationRanking, isQualificationScore } from "../../domain/tournament/championsLeague";
 import type { GroupStanding, Match, Team, TournamentSettings } from "../../types/domain";
 
 type ResultDraft = { home?: string; away?: string; winnerTeamId?: string };
@@ -22,13 +29,13 @@ type TournamentTabContentProps = {
   knockoutRoundOrders: number[];
   knockoutMatches: Match[];
   groupedGroupMatches: Record<string, Match[]>;
+  myTeamId?: string;
   groupedStandings: Record<string, GroupStanding[]>;
   overallRows: Array<Team & { wins: number }>;
   canScoreMatches: boolean;
   isAdmin: boolean;
   canViewTournamentDetails: boolean;
   busyAction: string | null;
-  now: number;
   resultDrafts: Record<string, ResultDraft>;
   visibleKnockoutMatches: Match[];
   viewedKnockoutRound: number | null;
@@ -38,6 +45,8 @@ type TournamentTabContentProps = {
   getKnockoutRoundLabel: (matches: Match[], roundOrder: number | null) => string;
   teamRosterText: (team: Team) => string;
   liveMatchIds: ReadonlySet<string>;
+  onLeagueDraw: (teamId: string) => Promise<number | undefined>;
+  onShootout: (action: ShootoutAction) => void;
   onSaveQualificationScore: (teamId: string, score: number) => Promise<void>;
 };
 
@@ -65,18 +74,13 @@ function QualificationBoard({
     ])));
   }, [competition.qualificationScores, teams]);
 
-  const ranked = [...teams].sort((left, right) =>
-    (competition.qualificationScores[right.id] ?? -1) - (competition.qualificationScores[left.id] ?? -1)
-    || left.name.localeCompare(right.name, "it")
-  );
+  const ranked = getQualificationRanking(teams, competition.qualificationScores);
 
   return (
     <section className="section-card qualification-board">
       <div className="section-head">
         <div>
-          <p className="eyebrow">Ranking iniziale</p>
-          <h2>Qualificazioni iniziali</h2>
-          <p>20 tiri, 10 bicchieri. Il punteggio determina le fasce del calendario.</p>
+          <p>Il punteggio determina le fasce del calendario e conta a parità di punti nel girone.</p>
         </div>
       </div>
       <div className="qualification-list">
@@ -89,14 +93,14 @@ function QualificationBoard({
                   aria-label={`Punteggio qualificazione ${team.name}`}
                   inputMode="numeric"
                   min="0"
-                  max="10"
+                  step="1"
                   type="number"
                   value={drafts[team.id] ?? ""}
                   onChange={(event) => setDrafts((current) => ({ ...current, [team.id]: event.target.value }))}
                 />
                 <button
                   className="btn-primary"
-                  disabled={busyAction === `qualification-${team.id}` || drafts[team.id] === ""}
+                  disabled={busyAction === `qualification-${team.id}` || !drafts[team.id] || !isQualificationScore(Number(drafts[team.id]))}
                   onClick={() => void onSave(team.id, Number(drafts[team.id]))}
                   type="button"
                 >
@@ -104,7 +108,7 @@ function QualificationBoard({
                 </button>
               </div>
             ) : (
-              <span>{competition.qualificationScores[team.id] ?? "-"}/10</span>
+              <span>{competition.qualificationScores[team.id] ?? "–"}</span>
             )}
           </div>
         ))}
@@ -130,13 +134,13 @@ export function TournamentTabContent({
   knockoutRoundOrders,
   knockoutMatches,
   groupedGroupMatches,
+  myTeamId,
   groupedStandings,
   overallRows,
   canScoreMatches,
   isAdmin,
   canViewTournamentDetails,
   busyAction,
-  now,
   resultDrafts,
   visibleKnockoutMatches,
   viewedKnockoutRound,
@@ -146,8 +150,24 @@ export function TournamentTabContent({
   getKnockoutRoundLabel,
   teamRosterText,
   liveMatchIds,
-  onSaveQualificationScore
+  onLeagueDraw, onShootout, onSaveQualificationScore
 }: TournamentTabContentProps) {
+  const controls = {
+    liveMatchIds, busyAction, resultDrafts, onDraftChange: onResultDraftChange, onSaveResult,
+    canEditResults: canScoreMatches
+  };
+  const phases = [
+    ...(competition?.format === "groups" ? [{ id: "groups", label: "Girone unico" }] : []),
+    ...(shotoutMatches.length ? [{ id: "shotout", label: "Shoutout" }] : []),
+    ...(showKnockoutTabs && knockoutMatches.length ? [{ id: "bracket", label: "Tabellone" }] : []),
+    ...(showKnockoutTabs ? knockoutRoundOrders.map(order => ({
+      id: `ko-${order}`, label: getKnockoutRoundLabel(knockoutMatches, order)
+    })) : [])
+  ];
+  const phase = competition?.competitionStage === "groups" ? "Girone unico"
+    : competition?.competitionStage === "shotout" ? "Shoutout"
+    : competition?.competitionStage === "knockout" ? currentKnockoutLabel
+    : competition?.competitionStage === "completed" ? "Torneo concluso" : "Qualificazioni";
   if (!canViewTournamentDetails) {
     const title = tournamentTab === "calendar" ? "Calendario Torneo" : tournamentTab === "rankings" ? "Classifiche" : "Overview Torneo";
     const subtitle = tournamentTab === "calendar"
@@ -195,135 +215,66 @@ export function TournamentTabContent({
       )}
 
       {tournamentTab === "calendar" && (
-        <div className="glass-card">
-          <div className="glass-card-header" style={{ marginBottom: 16 }}>
-            <h2>Calendario Torneo</h2>
-            <p>Partite, gironi e tabellone per fase</p>
-          </div>
+        <div className="glass-card fixture-page">
+          <MatchHeading title="Calendario torneo" subtitle={competition
+            ? `${phase} · ${matches.filter(match => match.status === "completed").length}/${matches.filter(match => match.status !== "bye").length} concluse`
+            : "Nessuna edizione attiva"} />
 
-          {!competition && <div className="admin-locked"><p>Non ci sono match da mostrare finche non viene attivata una competizione.</p></div>}
-
+          {!competition && <p className="fixture-empty">Il calendario sarà disponibile all’attivazione del torneo.</p>}
           {competition && (
             <>
-              <QualificationBoard
-                competition={competition}
-                teams={competitionTeams}
-                isAdmin={isAdmin}
-                busyAction={busyAction}
-                onSave={onSaveQualificationScore}
-              />
-              <div style={{ marginBottom: 24, padding: 12, background: "var(--panel-solid)", borderRadius: 12, border: "1px solid var(--border-light)" }}>
-                <strong>Fase attiva globale: </strong>
-                <span style={{ color: "var(--accent)" }}>
-                  {competition.competitionStage === "groups" ? "Gironi" : competition.competitionStage === "shotout" ? "Shotout" : competition.competitionStage === "knockout" ? currentKnockoutLabel : competition.competitionStage === "completed" ? "Competizione conclusa" : "Setup"}
-                </span>
-              </div>
+              {competition.doubleShootout && !matches.length && <DoubleShootout key={competition.id} teams={competitionTeams}
+                attempts={competition.shootoutAttempts ?? {}} settings={competition}
+                save={isAdmin ? onShootout : undefined} busy={busyAction === "shootout"} />}
+              <LiveTables competition={competition} matches={matches} />
+              {competition.format === "groups" && (
+                <details className="fixture-qualifications" open={!matches.length}>
+                  <summary>Qualificazioni iniziali</summary>
+                  {competition.doubleQualification ? <DoubleShootout qualification key={competition.id} teams={competitionTeams}
+                    attempts={competition.shootoutAttempts ?? {}} settings={competition}
+                    save={isAdmin && !matches.length ? onShootout : undefined}
+                    onDraw={isAdmin && !matches.length ? onLeagueDraw : undefined}
+                    busy={busyAction === "shootout" || busyAction === "league-draw"} /> :
+                  <QualificationBoard competition={competition} teams={competitionTeams} isAdmin={isAdmin && !matches.length}
+                    busyAction={busyAction} onSave={onSaveQualificationScore} />}
+                </details>
+              )}
 
-              {matches.length === 0 ? (
+              {matches.length === 0 ? competition.doubleShootout || competition.doubleQualification ? null : (
                 competition.format === "groups" && competition.groupDrawMode === "manual" && !manualGroupDrawReady ? (
-                  <div className="admin-locked"><p>L'estrazione manuale dei gironi non e ancora completata. Vai nella pagina admin Estrazione Girone prima di generare il calendario.</p></div>
+                  <div className="admin-locked"><p>Il calendario sarà disponibile dopo il sorteggio dei gironi.</p></div>
                 ) : (
-                  <div className="admin-locked"><p>Il calendario non e stato ancora generato.</p></div>
+                  <div className="admin-locked"><p>Il calendario non è ancora disponibile.</p></div>
                 )
               ) : (
                 <>
-                  <div className="segmented-control" style={{ marginBottom: 24, overflowX: "auto", whiteSpace: "nowrap", display: "flex" }}>
-                    {competition.format === "groups" && (
-                      <button className={`segment ${viewedPhase === "groups" ? "active" : ""}`} onClick={() => setViewedPhase("groups")} type="button">
-                        Fase campionato
-                      </button>
-                    )}
-                    {shotoutMatches.length > 0 && (
-                      <button className={`segment ${viewedPhase === "shotout" ? "active" : ""}`} onClick={() => setViewedPhase("shotout")} type="button">
-                        Shotout
-                      </button>
-                    )}
-                    {showKnockoutTabs && knockoutRoundOrders.map((roundOrder) => (
-                      <button className={`segment ${viewedPhase === `ko-${roundOrder}` ? "active" : ""}`} key={roundOrder} onClick={() => setViewedPhase(`ko-${roundOrder}`)} type="button">
-                        {getKnockoutRoundLabel(knockoutMatches, roundOrder)}
-                      </button>
-                    ))}
-                  </div>
-
-                  {viewedPhase === "groups" && (
-                    <div style={{ display: "grid", gap: 20 }}>
-                      {Object.entries(groupedGroupMatches).sort(([left], [right]) => left.localeCompare(right, "it")).map(([groupKey, groupMatches]) => (
-                        <section className="section-card" key={groupKey}>
-                          <div className="section-head">
-                            <div>
-                              <p className="eyebrow">Girone unico</p>
-                              <h2>{groupMatches[0]?.stageLabel ?? groupKey}</h2>
-                            </div>
-                          </div>
-                          <div style={{ display: "grid", gap: 12 }}>
-                            {groupMatches.map((match) => {
-                              const winnerName = match.winnerTeamId === match.homeTeamId ? match.homeTeamName : match.winnerTeamId === match.awayTeamId ? match.awayTeamName : null;
-
-                              return (
-                                <article className="bracket-match-card" key={match.id}>
-                                  <div className="match-table-meta">
-                                    <span>{match.tableNumber ? `Tavolo ${match.tableNumber}` : "Tavolo da assegnare"}</span>
-                                    {liveMatchIds.has(match.id) && <span className="live-badge">Live</span>}
-                                  </div>
-                                  <div className={`bracket-team-row ${match.winnerTeamId === match.homeTeamId ? "winner" : ""}`}>
-                                    <strong>{match.homeTeamName}</strong>
-                                    <span>{match.status === "completed" ? match.homeScore ?? 0 : "-"}</span>
-                                  </div>
-                                  <div className={`bracket-team-row ${match.winnerTeamId === match.awayTeamId ? "winner" : ""}`}>
-                                    <strong>{match.awayTeamName}</strong>
-                                    <span>{match.status === "completed" ? match.awayScore ?? 0 : "-"}</span>
-                                  </div>
-                                  <div className="bracket-meta-row">
-                                    <span>Match {match.pairOrder}</span>
-                                    <span>{winnerName ? `Vince ${winnerName}` : "Da giocare"}</span>
-                                  </div>
-                                  {canScoreMatches && (liveMatchIds.has(match.id) || match.status === "completed") && match.homeTeamId && match.awayTeamId && (
-                                    <div className="result-editor-inline bracket-inline-editor">
-                                      <select value={resultDrafts[match.id]?.winnerTeamId ?? ""} onChange={(event) => onResultDraftChange(match.id, "winnerTeamId", event.target.value)}>
-                                        <option value="">Vincente</option>
-                                        <option value={match.homeTeamId}>{match.homeTeamName}</option>
-                                        <option value={match.awayTeamId}>{match.awayTeamName}</option>
-                                      </select>
-                                      <input inputMode="numeric" min="0" placeholder="Casa" value={resultDrafts[match.id]?.home ?? ""} onChange={(event) => onResultDraftChange(match.id, "home", event.target.value)} />
-                                      <input inputMode="numeric" min="0" placeholder="Ospite" value={resultDrafts[match.id]?.away ?? ""} onChange={(event) => onResultDraftChange(match.id, "away", event.target.value)} />
-                                      <button className="btn-primary" disabled={busyAction === `result-${match.id}`} onClick={() => onSaveResult(match)} type="button">
-                                        Salva
-                                      </button>
-                                    </div>
-                                  )}
-                                </article>
-                              );
-                            })}
-                          </div>
-                        </section>
+                  {phases.length > 1 && (
+                    <div className="fixture-phases" role="group" aria-label="Fase del torneo">
+                      {phases.map(({id, label}) => (
+                        <button key={id} type="button" aria-pressed={viewedPhase === id}
+                          onClick={() => setViewedPhase(id)}>{label}</button>
                       ))}
                     </div>
                   )}
 
-                  {viewedPhase === "shotout" && (
-                    <ShotoutBoard
-                      matches={shotoutMatches}
-                      canEditResults={canScoreMatches}
-                      canStartTimer={isAdmin}
-                      busyAction={busyAction}
-                      now={now}
-                      resultDrafts={resultDrafts}
-                      onDraftChange={onResultDraftChange}
-                      onSaveResult={onSaveResult}
-                      onStartTimer={onStartShotoutTimer}
-                      liveMatchIds={liveMatchIds}
-                    />
+                  {viewedPhase === "groups" && (
+                    <FixtureSchedule key={competition.id} groups={groupedGroupMatches}
+                      standings={Object.values(groupedStandings).flat()} liveMatchIds={liveMatchIds}
+                      renderMatch={match => <FixtureCard key={match.id} {...controls} match={match} />} />
                   )}
 
-                  {viewedKnockoutRound !== null && (
-                    <KnockoutBracket
-                      matches={visibleKnockoutMatches}
-                      canEditResults={canScoreMatches && Boolean(competition && (competition.competitionStage === "knockout" || competition.competitionStage === "completed"))}
-                      busyAction={busyAction}
-                      resultDrafts={resultDrafts}
-                      onDraftChange={onResultDraftChange}
-                      onSaveResult={onSaveResult}
-                      liveMatchIds={liveMatchIds}
+                  {viewedPhase === "shotout" && (
+                    <ShotoutBoard {...controls} matches={shotoutMatches}
+                      canStartTimer={isAdmin} onStartTimer={onStartShotoutTimer} />
+                  )}
+
+                  {(viewedPhase === "bracket" || viewedKnockoutRound !== null) && (
+                    <KnockoutBracket {...controls} key={viewedPhase}
+                      overview={viewedPhase === "bracket"}
+                      positions={bracketPositions(groupedStandings, competition.doubleShootout
+                        ? { teams: competitionTeams, attempts: competition.shootoutAttempts ?? {} } : undefined)}
+                      matches={viewedPhase === "bracket" ? knockoutMatches : visibleKnockoutMatches}
+                      canEditResults={canScoreMatches && (competition.competitionStage === "knockout" || competition.competitionStage === "completed")}
                     />
                   )}
                 </>
@@ -333,96 +284,18 @@ export function TournamentTabContent({
         </div>
       )}
 
-      {tournamentTab === "rankings" && (
-        <div className="glass-card">
-          <div className="glass-card-header" style={{ marginBottom: 16 }}>
-            <h2>Classifiche</h2>
-            <p>Situazione attuale di gironi e torneo</p>
-          </div>
-
-          {!competition ? (
-            <div className="admin-locked"><p>Attiva una competizione per visualizzare le classifiche.</p></div>
-          ) : (
-            <div style={{ display: "flex", flexDirection: "column", gap: 24 }}>
-              {competition.format === "groups" && Object.entries(groupedStandings).sort(([left], [right]) => left.localeCompare(right, "it")).map(([groupKey, rows]) => (
-                <section className="section-card" key={groupKey}>
-                  <div className="section-head">
-                    <div>
-                      <p className="eyebrow">Fase campionato</p>
-                      <h2>Girone unico</h2>
-                      <p className="ranking-elimination-note">Le posizioni dalla 17ª alla 20ª non accedono agli ottavi.</p>
-                    </div>
-                  </div>
-                  <div style={{ overflowX: "auto" }}>
-                    <table style={{ width: "100%", borderCollapse: "collapse" }}>
-                      <thead>
-                        <tr style={{ textAlign: "left", color: "var(--text-muted)" }}>
-                          <th style={{ padding: "0 0 12px 0" }}>#</th>
-                          <th style={{ padding: "0 0 12px 0" }}>Squadra</th>
-                          <th style={{ padding: "0 0 12px 0" }}>Pt</th>
-                          <th style={{ padding: "0 0 12px 0" }}>G</th>
-                          <th style={{ padding: "0 0 12px 0" }}>V</th>
-                          <th style={{ padding: "0 0 12px 0" }}>P</th>
-                          <th style={{ padding: "0 0 12px 0" }}>Qual.</th>
-                          <th style={{ padding: "0 0 12px 0" }}>F</th>
-                          <th style={{ padding: "0 0 12px 0" }}>S</th>
-                          <th style={{ padding: "0 0 12px 0" }}>Diff</th>
-                          <th style={{ padding: "0 0 12px 0" }}>Tie-break</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {rows.map((row, index) => (
-                          <tr
-                            className={index >= 16 && index <= 19 ? "ranking-row-eliminated" : undefined}
-                            key={row.teamId}
-                            style={{ borderTop: "1px solid var(--border-light)" }}
-                          >
-                            <td style={{ padding: "12px 0" }}>{index + 1}</td>
-                            <td style={{ padding: "12px 0" }}>{row.teamName}</td>
-                            <td style={{ padding: "12px 0" }}>{row.points}</td>
-                            <td style={{ padding: "12px 0" }}>{row.matchesPlayed}</td>
-                            <td style={{ padding: "12px 0" }}>{row.wins}</td>
-                            <td style={{ padding: "12px 0" }}>{row.losses}</td>
-                            <td style={{ padding: "12px 0" }}>{row.qualificationScore}</td>
-                            <td style={{ padding: "12px 0" }}>{row.scored}</td>
-                            <td style={{ padding: "12px 0" }}>{row.conceded}</td>
-                            <td style={{ padding: "12px 0" }}>{row.difference}</td>
-                            <td style={{ padding: "12px 0" }}>{row.tieBreakLabel ?? "-"}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </section>
-              ))}
-
-              <section className="section-card">
-                <div className="section-head">
-                  <div>
-                    <p className="eyebrow">Torneo</p>
-                    <h2>Ranking squadre</h2>
-                  </div>
-                </div>
-                <div className="captain-order-list">
-                  {overallRows.map((team, index) => (
-                    <div
-                      className={`captain-row${competition.format === "groups" && index >= 16 && index <= 19 ? " ranking-card-eliminated" : ""}`}
-                      key={team.id}
-                    >
-                      <div className="pick-info">
-                        <h4 style={{ color: "var(--text-primary)" }}>{index + 1}. {team.name}</h4>
-                        <p>{teamRosterText(team)}</p>
-                      </div>
-                      <strong>{team.wins} vittorie</strong>
-                    </div>
-                  ))}
-                </div>
-              </section>
-
-            </div>
-          )}
-        </div>
-      )}
+      {tournamentTab === "rankings" && (competition ? (
+        competition.doubleShootout || (competition.doubleQualification && !matches.length) ? <div className="glass-card"><DoubleShootout qualification={competition.doubleQualification} teams={competitionTeams}
+          attempts={competition.shootoutAttempts ?? {}} settings={!matches.length ? competition : undefined}
+          onDraw={competition.doubleQualification && isAdmin && !matches.length ? onLeagueDraw : undefined}
+          busy={busyAction === "league-draw"} /></div> :
+        <LeagueStandings onDraw={isAdmin && competition.competitionStage === "groups" ? onLeagueDraw : undefined}
+          drawBusy={busyAction === "league-draw"} attempts={competition.doubleQualification ? competition.shootoutAttempts : undefined} key={competition.id} groups={competition.format === "groups" ? groupedStandings : {}}
+          qualifiedCount={getChampionsQualifiedCount(competitionTeams.length, leagueEliminations(competition, competitionTeams.length))}
+          teams={overallRows} matches={matches} liveIds={liveMatchIds} mine={myTeamId} roster={teamRosterText} />
+      ) : (
+        <div className="glass-card admin-locked">Attiva una competizione per visualizzare le classifiche.</div>
+      ))}
     </>
   );
 }

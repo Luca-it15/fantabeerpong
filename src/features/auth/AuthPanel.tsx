@@ -61,7 +61,7 @@ export function AuthPanel() {
       {mode !== "reset" ? (
         <div className="segmented-control">
           <button className={mode === "login" ? "active" : ""} onClick={() => switchMode("login")} type="button">
-            Login
+            Accedi
           </button>
           <button className={mode === "register" ? "active" : ""} onClick={() => switchMode("register")} type="button">
             Registrati
@@ -81,6 +81,7 @@ export function AuthPanel() {
             <label htmlFor="register-username">Nome utente</label>
             <input
               id="register-username"
+              autoComplete="username"
               maxLength={32}
               minLength={3}
               required
@@ -92,7 +93,7 @@ export function AuthPanel() {
 
         <div className="form-group">
           <label htmlFor="auth-email">Email</label>
-          <input id="auth-email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
+          <input id="auth-email" autoComplete="email" required type="email" value={email} onChange={(event) => setEmail(event.target.value)} />
         </div>
 
         {mode !== "reset" ? (
@@ -100,6 +101,7 @@ export function AuthPanel() {
             <label htmlFor="auth-password">Password</label>
             <input
               id="auth-password"
+              autoComplete={mode === "login" ? "current-password" : "new-password"}
               minLength={6}
               required
               type="password"
@@ -128,6 +130,7 @@ export function AuthPanel() {
           </button>
         ) : (
           <button className="google-button" disabled={busy} onClick={() => void handleGoogleAccess()} type="button">
+            <img src="/google-g.png" width="20" height="20" alt="" />
             Continua con Google
           </button>
         )}

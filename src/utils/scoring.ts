@@ -1,4 +1,16 @@
+import { shootoutRanking } from "../domain/tournament/shootout";
 import type { FantasyRankingRow, FantasyRoster, Match, Team, TournamentSettings } from "../types/domain";
+
+import { CHAMPIONS_TEAM_COUNTS, PLAYOFF_TEAM_COUNTS, restBonuses, isQualificationScore } from "../domain/tournament/championsLeague";
+import { resolveSeriesWinner } from "../domain/tournament/series";
+
+export const FANTASY_ADJUSTMENTS = {
+  first: { label: "Primo posto nelle qualificazioni", points: 20 },
+  last: { label: "Ultimo posto nelle qualificazioni", points: -20 },
+  perfect: { label: "Girone a punteggio pieno", points: 30 },
+  qualified: { label: "Accesso al tabellone principale", points: 25 },
+  winless: { label: "Eliminazione senza vittorie", points: -10 }
+} as const;
 
 export const FANTASY_SCORING_RULES = {
   winPoints: 10,
@@ -34,54 +46,77 @@ function getFinalSeries(matches: Match[]): Match[] {
     .sort((left, right) => left.leg - right.leg);
 }
 
-function getKnockoutSeriesWinner(series: Match[]): string | null {
-  if (series.length === 0 || series.some((match) => match.status !== "completed")) {
-    return null;
-  }
-
-  const winCounter = new Map<string, number>();
-  const scoreCounter = new Map<string, number>();
-  let secondLegWinner: string | null = null;
-
-  for (const match of series) {
-    if (!match.homeTeamId || !match.awayTeamId || !match.winnerTeamId) {
-      return null;
-    }
-
-    winCounter.set(match.winnerTeamId, (winCounter.get(match.winnerTeamId) ?? 0) + 1);
-    scoreCounter.set(match.homeTeamId, (scoreCounter.get(match.homeTeamId) ?? 0) + (match.homeScore ?? 0));
-    scoreCounter.set(match.awayTeamId, (scoreCounter.get(match.awayTeamId) ?? 0) + (match.awayScore ?? 0));
-
-    if (match.leg === 2) {
-      secondLegWinner = match.winnerTeamId;
-    }
-  }
-
-  const [firstTeam, secondTeam] = [...scoreCounter.keys()];
-
-  if (!firstTeam || !secondTeam) {
-    return null;
-  }
-
-  const firstWins = winCounter.get(firstTeam) ?? 0;
-  const secondWins = winCounter.get(secondTeam) ?? 0;
-
-  if (firstWins !== secondWins) {
-    return firstWins > secondWins ? firstTeam : secondTeam;
-  }
-
-  const firstScore = scoreCounter.get(firstTeam) ?? 0;
-  const secondScore = scoreCounter.get(secondTeam) ?? 0;
-
-  if (firstScore !== secondScore) {
-    return firstScore > secondScore ? firstTeam : secondTeam;
-  }
-
-  return secondLegWinner;
-}
-
 function addPoints(scoreMap: Map<string, number>, teamId: string, amount: number) {
   scoreMap.set(teamId, (scoreMap.get(teamId) ?? 0) + amount);
+}
+
+function getAdjustments(matches: Match[], settings: TournamentSettings) {
+  type Adjustment = typeof FANTASY_ADJUSTMENTS[keyof typeof FANTASY_ADJUSTMENTS];
+  const result = new Map<string, Adjustment[]>();
+  function award(id: string, adjustment: Adjustment) {
+    result.set(id, [...(result.get(id) ?? []), adjustment]);
+  }
+
+  const { teamIds, qualificationScores } = settings;
+  const scores = teamIds.map(id => qualificationScores?.[id]);
+  if (settings.doubleShootout || settings.doubleQualification) {
+    const ranking = shootoutRanking(teamIds.map(id => ({ id })), settings.shootoutAttempts ?? {}, settings.leagueDraws);
+    if ((settings.doubleQualification ? CHAMPIONS_TEAM_COUNTS : PLAYOFF_TEAM_COUNTS).includes(ranking.length) && ranking.every(row => row.total !== null)) {
+      for (const row of ranking) {
+        if (row.rank === 1) award(row.team.id, FANTASY_ADJUSTMENTS.first);
+        if (row.rank === ranking[ranking.length - 1].rank) award(row.team.id, FANTASY_ADJUSTMENTS.last);
+      }
+    }
+  } else if (scores.length > 1 && scores.every(isQualificationScore)) {
+    const best = Math.max(...scores);
+    const worst = Math.min(...scores);
+    teamIds.forEach((id, index) => {
+      if (scores[index] === best) award(id, FANTASY_ADJUSTMENTS.first);
+      if (scores[index] === worst) award(id, FANTASY_ADJUSTMENTS.last);
+    });
+  }
+
+  const groups = matches.filter(match => match.stage === "group");
+  const groupWins = getTeamWins(groups);
+  const participants = new Set<string>();
+  for (const match of groups) {
+    if (match.homeTeamId) participants.add(match.homeTeamId);
+    if (match.awayTeamId) participants.add(match.awayTeamId);
+  }
+  const rests = new Set(restBonuses(groups).filter(r => r.credited).map(r => r.teamId));
+  for (const id of participants) {
+    const scheduled = groups.filter(m => m.homeTeamId === id || m.awayTeamId === id).length;
+    if (groupWins.get(id) === scheduled && (scheduled >= 3 || (participants.size === 31 && (groups.length === 31 || rests.has(id))))) award(id, FANTASY_ADJUSTMENTS.perfect);
+  }
+
+  const knockout = matches.filter(match => match.stage === "knockout");
+  const firstRound = Math.min(...knockout.map(match => match.roundOrder));
+  const opening = knockout.filter(match => match.roundOrder === firstRound);
+  const qualified = new Set(opening.flatMap(match => [match.homeTeamId, match.awayTeamId]));
+  const bracketReady = opening.length > 0 && opening.every(match =>
+    match.status === "bye" || (match.homeTeamId && match.awayTeamId)
+  );
+  if (bracketReady && groups.every(match => match.status === "completed")) {
+    for (const id of participants) {
+      if (qualified.has(id)) award(id, FANTASY_ADJUSTMENTS.qualified);
+      else if (!groupWins.has(id)) award(id, FANTASY_ADJUSTMENTS.winless);
+    }
+  }
+
+  // A winless qualifier can still win a match until its knockout series is decided.
+  const wins = getTeamWins(matches);
+  const series = new Map<string, Match[]>();
+  for (const match of knockout) {
+    const key = `${match.roundOrder}:${match.pairOrder}`;
+    series.set(key, [...(series.get(key) ?? []), match]);
+  }
+  for (const legs of series.values()) {
+    const winner = resolveSeriesWinner(legs);
+    if (!winner) continue;
+    const loser = legs[0].homeTeamId === winner ? legs[0].awayTeamId : legs[0].homeTeamId;
+    if (loser && !wins.has(loser)) award(loser, FANTASY_ADJUSTMENTS.winless);
+  }
+  return result;
 }
 
 export function buildFantasyRanking(
@@ -90,6 +125,7 @@ export function buildFantasyRanking(
   matches: Match[],
   settings: TournamentSettings
 ): FantasyRankingRow[] {
+  const adjustments = getAdjustments(matches, settings);
   const standardPoints = new Map<string, number>();
   const finalStagePoints = new Map<string, number>();
   const finalSeries = getFinalSeries(matches);
@@ -124,21 +160,24 @@ export function buildFantasyRanking(
     addPoints(finalStagePoints, teamId, FANTASY_SCORING_RULES.finalistBonus);
   });
 
+  const teamsById = new Map(teams.map((team) => [team.id, team]));
   return rosters
     .map((roster) => {
       const picks = roster.teamIds
-        .map((teamId) => teams.find((team) => team.id === teamId))
-        .filter((team): team is Team => Boolean(team));
+        .map((teamId) => teamsById.get(teamId))
+        .filter((team): team is Team => Boolean(team))
+        .map(team => {
+          const multiplier = team.id === roster.captainTeamId
+            ? FANTASY_SCORING_RULES.captainFinalMultiplier
+            : 1;
+          const fantasyAdjustments = adjustments.get(team.id) ?? [];
+          const fantasyPoints = fantasyAdjustments.reduce((sum, item) => sum + item.points, 0)
+            + (standardPoints.get(team.id) ?? 0)
+            + (finalStagePoints.get(team.id) ?? 0) * multiplier;
+          return { ...team, fantasyPoints, fantasyAdjustments };
+        });
 
-      const points = picks.reduce((total, team) => {
-        const teamStandardPoints = standardPoints.get(team.id) ?? 0;
-        const teamFinalStagePoints = finalStagePoints.get(team.id) ?? 0;
-        const teamPoints = team.id === roster.captainTeamId
-          ? teamStandardPoints + teamFinalStagePoints * FANTASY_SCORING_RULES.captainFinalMultiplier
-          : teamStandardPoints + teamFinalStagePoints;
-
-        return total + teamPoints;
-      }, 0);
+      const points = picks.reduce((total, pick) => total + pick.fantasyPoints, 0);
 
       return {
         ownerId: roster.ownerId,

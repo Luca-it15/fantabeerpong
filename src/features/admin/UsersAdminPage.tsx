@@ -10,7 +10,7 @@ export function UsersAdminPage(props: {
   return (
     <div className="admin-section fade-in">
       <h3 className="admin-section-title">Permessi e Ruoli</h3>
-      <p className="admin-section-copy">Gli admin possono nominare altri admin o marker. I marker possono inserire i risultati ma non gestire il pannello admin.</p>
+      <p className="admin-section-copy">Gli admin possono nominare altri admin o marker. I segnapunti (marker) possono inserire i risultati dal calendario. Il pannello admin resta riservato agli amministratori.</p>
       {users.length === 0 ? <div className="admin-locked"><p>Nessun utente sincronizzato.</p></div> : <div className="captain-order-list">
         {users.map((entry) => {
           const isCurrentUser = entry.uid === currentUserId;

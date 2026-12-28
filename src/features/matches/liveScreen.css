@@ -1,0 +1,82 @@
+.live-tables > header > span:not(.table-badge) { color:var(--text-muted); font-size:.88rem; }
+.table-expand, .live-screen button {
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  min-height:42px; padding:8px 14px; border:1px solid #9bd5d3; border-radius:10px;
+  background:#e6f8f6; color:#075d5a; font:700 .94rem var(--font-body); cursor:pointer;
+}
+.table-expand { margin-left:auto; }
+.table-expand:hover { background:#cff2ee; }
+body:has(.live-screen-dialog[open]) { overflow:hidden; }
+dialog.live-screen-dialog {
+  position:fixed; inset:0; width:100%; height:100%; max-width:none; max-height:none;
+  border:0; border-radius:0; padding:0; margin:0; background:#0b2232;
+}
+.live-screen-dialog::backdrop { background:#0b2232; }
+.live-screen {
+  --space:clamp(12px,1.8vmin,30px);
+  width:100%; height:100%; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  padding:var(--space); gap:var(--space); color:white; background:#0b2232;
+  font-family:var(--font-display); overflow-wrap:anywhere;
+}
+.live-screen > header, .live-screen footer, .screen-tables header {
+  display:flex; align-items:center; gap:var(--space); flex-wrap:wrap;
+}
+.live-screen > header h2 { color:white; margin:0; font-size:clamp(1.5rem,3.8vmin,4rem); }
+.live-screen > header > span { color:#b9dbe5; font-size:clamp(1rem,2.1vmin,2rem); }
+.live-screen button { background:transparent; color:inherit; border-color:#ffffff60; }
+.live-screen > header button { margin-left:auto; }
+.live-screen button span, .live-screen footer button { font-size:1.55rem; line-height:1; }
+.screen-tables {
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); grid-auto-rows:minmax(min-content,1fr);
+  overflow:auto; gap:var(--space); padding:4px; overscroll-behavior:contain;
+}
+.screen-tables[data-count="1"] { grid-template-columns:1fr; }
+.screen-tables:is([data-count="2"],[data-count="4"]) { grid-template-columns:repeat(2,minmax(0,1fr)); }
+.screen-tables article {
+  min-width:0; display:grid; grid-template-rows:auto 1fr; padding:var(--space);
+  color:#112f40; background:#f7fcff; border-top:clamp(6px,1vmin,12px) solid;
+  border-radius:16px; gap:10px;
+}
+.screen-tables article[data-active=false] { background:#203f50; color:#cae2ec; }
+.screen-tables article[data-notified=true] { outline:4px solid #ffca60; }
+.screen-tables header { justify-content:space-between; gap:6px; }
+.live-screen .table-badge { font-size:clamp(1.2rem,2.8vmin,3rem); white-space:normal; font-weight:850; }
+.live-screen .table-badge i { flex:none; }
+.screen-tables header b {
+  padding:.25em .6em; background:#ccf4e3; color:#065d44; border-radius:6px;
+  font-size:clamp(.85rem,1.7vmin,1.65rem); text-transform:uppercase; letter-spacing:.06em;
+}
+.screen-tables article > div {
+  display:grid; align-content:center; gap:.3em; font-size:clamp(1.3rem,3.6vmin,4rem);
+  line-height:1.12; text-align:center;
+}
+.screen-tables small { color:#547080; font-weight:600; font-size:.55em; }
+.live-screen footer {
+  background:#183849; color:#cbe1ea; padding:12px var(--space); border-radius:12px;
+  font-size:clamp(1rem,2.2vmin,2.4rem); max-height:30dvh; overflow:auto;
+}
+.live-screen footer[data-alert=true] { background:#ffda8a; color:#352406; }
+.live-screen footer strong { flex:1 1 32%; font-size:1.16em; }
+.live-screen footer button { border-color:#35240655; margin-left:auto; }
+@media (min-width:1200px) {
+  .screen-tables:is([data-count="7"],[data-count="8"],[data-count="11"],[data-count="12"]) { grid-template-columns:repeat(4,minmax(0,1fr)); }
+}
+@media (max-aspect-ratio:1/1) {
+  .screen-tables { grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+@media (max-width:620px) {
+  .live-screen { --space:9px; }
+  .live-screen > header > span { font-size:.85rem; }
+  .screen-tables header b { display:none; }
+  .live-screen .table-badge { font-size:1rem; }
+  .screen-tables article > div { font-size:1.1rem; }
+  .live-screen footer strong { flex-basis:75%; }
+  .live-screen footer { gap:6px; padding:8px; }
+}
+@media (max-height:520px) {
+  .live-screen { --space:6px; }
+  .live-screen .table-badge, .screen-tables article > div { font-size:1rem; }
+  .screen-tables article { gap:3px; border-radius:8px; }
+  .screen-tables header b { display:none; }
+  .live-screen footer { padding:4px 8px; }
+}

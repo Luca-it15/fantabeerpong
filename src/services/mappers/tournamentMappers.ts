@@ -8,6 +8,7 @@ import type {
 } from "../../types/domain";
 import { getDefaultSettings, sanitizeGroupDrawAssignments } from "../../utils/tournament";
 import { buildFullName, buildPlayerLabel, normalizeList, normalizeText } from "../../utils/text";
+import { getChampionsEliminationError, isQualificationScore } from "../../domain/tournament/championsLeague";
 
 export function buildPlayerSortName(firstName: string, lastName: string) {
   return normalizeText(`${lastName} ${firstName}`);
@@ -91,6 +92,7 @@ export function normalizeTeamData(teamId: string, raw: Omit<Partial<Team>, "memb
       profileImageUrl: normalizeText(member.profileImageUrl) || null
     })),
     status: raw.status,
+    motto: typeof raw.motto === "string" ? raw.motto.trim() : "",
     registrationStatus: raw.registrationStatus ?? "pending",
     confirmedBy: raw.confirmedBy ?? null,
     confirmedAt: raw.confirmedAt ?? null,
@@ -116,7 +118,8 @@ export function normalizeCompetitionData(
   const defaults = getDefaultSettings();
   const teamIds = normalizeList(raw.teamIds ?? []);
   const groupsCount = raw.groupsCount ?? defaults.groupsCount;
-  const format = raw.format ?? defaults.format;
+  const mergeShootout = raw.doubleShootout && raw.competitionStage === "setup";
+  const format = mergeShootout ? "groups" : raw.format ?? defaults.format;
   const tableCount = Number.isInteger(raw.tableCount) && (raw.tableCount as number) > 0
     ? raw.tableCount as number
     : defaults.tableCount;
@@ -137,6 +140,11 @@ export function normalizeCompetitionData(
     ...defaults,
     ...raw,
     id: competitionId,
+    ...(mergeShootout ? { format: "groups" as const, doubleQualification: true, doubleShootout: false,
+      groupDrawMode: "automatic" as const, matchMode: "single" as const } : {}),
+    // Legacy setup documents include a default or inherited format.
+    formatConfirmed: (raw.format === "groups" || raw.format === "knockout")
+      && (raw.formatConfirmed ?? (raw.competitionStage ?? "setup") !== "setup"),
     name: normalizeText(raw.name),
     competitionStartAt: raw.competitionStartAt ?? null,
     competitionEndAt: raw.competitionEndAt ?? null,
@@ -146,11 +154,13 @@ export function normalizeCompetitionData(
     activeMatchIdsByTable,
     qualificationScores: Object.fromEntries(
       Object.entries(raw.qualificationScores ?? {}).flatMap(([teamId, score]) =>
-        Number.isInteger(score) && Number(score) >= 0 && Number(score) <= 10
-          ? [[teamId, Number(score)]]
+        isQualificationScore(score)
+          ? [[teamId, score]]
           : []
       )
     ),
+    championsEliminatedTeams: getChampionsEliminationError(raw.championsEliminatedTeams)
+      ? null : raw.championsEliminatedTeams ?? null,
     teamsAdvancing: format === "groups" ? 2 : raw.teamsAdvancing ?? defaults.teamsAdvancing,
     teamIds,
     groupDrawAssignments: sanitizeGroupDrawAssignments(teamIds, groupsCount, raw.groupDrawAssignments)

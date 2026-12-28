@@ -1,14 +1,12 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MyMatchesPage } from "../../features/matches/MyMatchesPage";
 import { describe, expect, it } from "vitest";
 import type { AppUser, Match, Team } from "../../types/domain";
-import type {
-  MatchNotification,
-  MatchResultHistory,
-  MatchResultProposal
-} from "../../types/matchResults";
 import {
   buildMyMatchRows,
   canShowMyMatchesTab,
-  countPendingApprovals
+  personalQualification
 } from "./myMatches";
 
 const user: AppUser = {
@@ -57,225 +55,70 @@ function match(overrides: Partial<Match> = {}): Match {
   };
 }
 
-function proposal(overrides: Partial<MatchResultProposal> = {}): MatchResultProposal {
-  return {
-    id: "proposal-1",
-    competitionId: "competition-1",
-    matchId: "match-1",
-    attemptNumber: 1,
-    status: "pending",
-    homeTeamId: "home",
-    awayTeamId: "away",
-    homeScore: 6,
-    awayScore: 3,
-    winnerTeamId: "home",
-    proposerUserId: "user-home",
-    proposerTeamId: "home",
-    proposerDisplayName: "Home player",
-    createdAt: "2026-06-19T10:00:00.000Z",
-    resolvedAt: null,
-    resolvedByUserId: null,
-    resolvedByTeamId: null,
-    resolvedByDisplayName: null,
-    rejectionReason: null,
-    officialResultVersion: null,
-    ...overrides
-  };
-}
-
-function history(overrides: Partial<MatchResultHistory> = {}): MatchResultHistory {
-  return {
-    id: "version-2",
-    matchId: "match-1",
-    resultVersion: 2,
-    previousResult: {
-      homeScore: 6,
-      awayScore: 2,
-      winnerTeamId: "home",
-      completedAt: "2026-06-19T09:00:00.000Z"
-    },
-    nextResult: {
-      homeScore: 3,
-      awayScore: 6,
-      winnerTeamId: "away",
-      completedAt: "2026-06-19T10:00:00.000Z"
-    },
-    changedByUserId: "admin-1",
-    source: "admin",
-    reason: "Referto corretto",
-    changedAt: "2026-06-19T10:00:00.000Z",
-    ...overrides
-  };
-}
-
-function notification(overrides: Partial<MatchNotification> = {}): MatchNotification {
-  return {
-    id: "notification-1",
-    type: "match-result-proposal",
-    competitionId: "competition-1",
-    matchId: "match-1",
-    proposalId: "proposal-1",
-    title: "Nuovo risultato",
-    message: "Risultato da approvare",
-    read: false,
-    createdAt: "2026-06-19T10:00:00.000Z",
-    resolvedAt: null,
-    ...overrides
-  };
-}
-
 describe("canShowMyMatchesTab", () => {
   it("shows the tab to a player in a complete legacy-linked team once a match is assigned", () => {
     expect(canShowMyMatchesTab(user, user, team, [match()])).toBe(true);
   });
 
-  it("hides the tab from viewers, incomplete teams, and calendars without assigned team matches", () => {
+  it("shows qualifications and matches to a solo member of an admitted team", () => {
+    const solo = { ...team, status: "recruiting" as const, memberIds: [user.uid], playerIds: [user.uid] };
+    expect(canShowMyMatchesTab(user, user, solo, [], true)).toBe(true);
+    expect(canShowMyMatchesTab(user, user, solo, [match()])).toBe(true);
+  });
+
+  it("hides the tab from viewers, excluded teams, and calendars without assigned team matches", () => {
     expect(canShowMyMatchesTab({ uid: user.uid }, { ...user, participationType: "viewer" }, team, [match()])).toBe(false);
-    expect(canShowMyMatchesTab(user, user, { ...team, status: "recruiting" }, [match()])).toBe(false);
+    expect(canShowMyMatchesTab(user, user, { ...team, status: "excluded" }, [match()])).toBe(false);
     expect(canShowMyMatchesTab(user, user, team, [match({ homeTeamId: "other" })])).toBe(false);
   });
 });
 
-describe("buildMyMatchRows", () => {
-  it("allows proposing only while the match is live", () => {
-    const base = {
-      matches: [match()],
-      proposals: [],
-      history: [],
-      notifications: [],
-      teamId: "home",
-      currentUserId: user.uid
-    };
-    expect(buildMyMatchRows({ ...base, liveMatchIds: new Set(["match-1"]) })[0].canPropose).toBe(true);
-    expect(buildMyMatchRows({ ...base, liveMatchIds: new Set() })[0].canPropose).toBe(false);
-  });
-  it("returns only matches assigned to both teams and involving the selected team", () => {
-    const rows = buildMyMatchRows({
-      matches: [
-        match(),
-        match({ id: "unknown-ko", stage: "knockout", awayTeamId: null }),
-        match({ id: "unrelated", homeTeamId: "third", awayTeamId: "fourth" })
-      ],
-      proposals: [],
-      history: [],
-      notifications: [],
-      teamId: "home",
-      currentUserId: user.uid
-    });
+it("shows qualifications before the schedule only to eligible members", () => {
+  expect(canShowMyMatchesTab(user, user, team, [], true)).toBe(true);
+  expect(canShowMyMatchesTab({ uid: "other" }, { ...user, linkedLegacyPlayerId: null }, team, [], true)).toBe(false);
+});
 
-    expect(rows.map((row) => row.match.id)).toEqual(["match-1"]);
-    expect(rows[0]).toMatchObject({
-      filter: "play",
-      state: "proposable",
-      opponentTeamId: "away",
-      canPropose: true
-    });
-  });
+it("shows only assigned games and gives official results priority over stale live IDs", () => {
+  const rows = buildMyMatchRows([
+    match(), match({ id: "next", homeTeamId: "away", awayTeamId: "home" }),
+    match({ id: "done", status: "completed", winnerTeamId: "home" }),
+    match({ id: "other", homeTeamId: "other" }), match({ id: "bye", status: "bye" })
+  ], "home", new Set(["match-1", "done"]));
+  expect(rows.map(row => row.state)).toEqual(["live", "scheduled", "completed"]);
+  expect(rows[2].match.winnerTeamId).toBe("home");
+});
 
-  it("keeps an own-team pending proposal in play as waiting", () => {
-    const rows = buildMyMatchRows({
-      matches: [match({ activeResultProposalId: "proposal-1", resultProposalStatus: "pending" } as Partial<Match>)],
-      proposals: [proposal()],
-      history: [],
-      notifications: [],
-      teamId: "home",
-      currentUserId: user.uid
-    });
+const base = { format: "groups" as const, qualificationScores: { home: 0, away: 20 } };
+it("distinguishes zero from missing scores and hides qualifications for knockout", () => {
+  expect(personalQualification(base, "home")).toEqual({ total: 0 });
+  expect(personalQualification(base, "unknown")?.total).toBeUndefined();
+  expect(personalQualification({ ...base, format: "knockout" }, "home")).toBeNull();
+});
+it("totals both attempts only when complete and includes the team's draw", () => {
+  const settings = { ...base, doubleQualification: true, leagueDraws: { home: 3 },
+    shootoutAttempts: { home: { first: 16, second: 4 }, away: { first: 0 } } };
+  expect(personalQualification(settings, "home")).toEqual({ first: 16, second: 4, total: 20, draw: 3 });
+  expect(personalQualification(settings, "away")?.total).toBeUndefined();
+});
 
-    expect(rows[0]).toMatchObject({
-      filter: "play",
-      state: "waiting-opponent",
-      canPropose: false,
-      canApprove: false
-    });
-  });
+it("renders a read-only personal schedule with the live table and official results", () => {
+  const games = [match({ tableNumber: 2 }), match({ id: "next" }),
+    match({ id: "done", status: "completed", winnerTeamId: "home" }),
+    match({ id: "solo", stage: "shotout", status: "completed", awayTeamId: null, homeScore: 13 })];
+  const html = renderToStaticMarkup(createElement(MyMatchesPage, {
+    rows: buildMyMatchRows(games, "home", new Set(["match-1"])),
+    qualification: { first: 16, second: 4, total: 20, draw: 3 }
+  }));
+  for (const text of ["Tavolo 2", "In corso", "Da giocare", "Concluse", "Vittoria", ">13<", "Numero estratto", ">20<"]) {
+    expect(html).toContain(text);
+  }
+  expect(html).not.toMatch(/<(button|form|input|select|textarea)|Da definire/);
+});
 
-  it("places a pending opponent proposal in approve and counts it in the badge", () => {
-    const rows = buildMyMatchRows({
-      matches: [match({ activeResultProposalId: "proposal-1", resultProposalStatus: "pending" } as Partial<Match>)],
-      proposals: [proposal({
-        proposerUserId: "user-away",
-        proposerTeamId: "away",
-        winnerTeamId: "away"
-      })],
-      history: [],
-      notifications: [notification()],
-      teamId: "home",
-      currentUserId: user.uid
-    });
-
-    expect(rows[0]).toMatchObject({
-      filter: "approve",
-      state: "approval-required",
-      canApprove: true,
-      canReject: true
-    });
-    expect(rows[0].notifications).toHaveLength(1);
-    expect(countPendingApprovals(rows)).toBe(1);
-  });
-
-  it("keeps rejected attempts visible in explicit history while the match remains playable", () => {
-    const rejected = proposal({
-      status: "rejected",
-      resolvedAt: "2026-06-19T11:00:00.000Z",
-      rejectionReason: "Punteggio invertito"
-    });
-    const rows = buildMyMatchRows({
-      matches: [match({ resultProposalStatus: "rejected" } as Partial<Match>)],
-      proposals: [rejected],
-      history: [],
-      notifications: [],
-      teamId: "home",
-      currentUserId: user.uid
-    });
-
-    expect(rows[0]).toMatchObject({
-      filter: "play",
-      state: "proposable",
-      canPropose: true
-    });
-    expect(rows[0].rejectedHistory).toEqual([rejected]);
-    expect(rows[0].proposalHistory).toEqual([rejected]);
-  });
-
-  it("places official results in completed with correction history", () => {
-    const resultHistory = history();
-    const rows = buildMyMatchRows({
-      matches: [match({
-        status: "completed",
-        homeScore: 3,
-        awayScore: 6,
-        winnerTeamId: "away"
-      })],
-      proposals: [proposal({ status: "approved", officialResultVersion: 1 })],
-      history: [resultHistory],
-      notifications: [notification({ read: true, resolvedAt: "2026-06-19T10:01:00.000Z" })],
-      teamId: "home",
-      currentUserId: user.uid
-    });
-
-    expect(rows[0]).toMatchObject({
-      filter: "completed",
-      state: "completed",
-      canPropose: false,
-      canApprove: false,
-      canReject: false
-    });
-    expect(rows[0].resultHistory).toEqual([resultHistory]);
-    expect(countPendingApprovals(rows)).toBe(0);
-  });
-
-  it("does not count stale or non-resolvable pending proposals", () => {
-    const rows = buildMyMatchRows({
-      matches: [match({ activeResultProposalId: "proposal-2", resultProposalStatus: "pending" } as Partial<Match>)],
-      proposals: [proposal()],
-      history: [],
-      notifications: [],
-      teamId: "home",
-      currentUserId: user.uid
-    });
-
-    expect(rows[0].filter).toBe("play");
-    expect(countPendingApprovals(rows)).toBe(0);
-  });
+it("shows a single score without extra attempts and no qualification panel when absent", () => {
+  const render = (qualification: ReturnType<typeof personalQualification>) =>
+    renderToStaticMarkup(createElement(MyMatchesPage, { rows: buildMyMatchRows([match()], "home", new Set()), qualification }));
+  expect(render({ total: 0 })).toContain("<dd>0</dd>");
+  expect(render({ total: 0 })).not.toContain("manche");
+  expect(render(null)).not.toContain("Qualificazioni");
 });

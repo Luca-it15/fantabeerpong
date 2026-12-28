@@ -1,3 +1,4 @@
+import { HallShare } from "./HallSharePanel";
 import type {
   BeerPongPodiumEntry,
   FantasyPodiumEntry,
@@ -5,7 +6,11 @@ import type {
 } from "../../types/domain";
 
 type HallOfFamePageProps = {
-  snapshots: HallOfFameSnapshot[];
+  snapshots: HallOfFameSnapshot[] | null;
+  origin: string;
+  sharedId?: string | null;
+  failed: boolean;
+  onRetry: () => void;
 };
 
 function placementLabel(placement: 1 | 2 | 3) {
@@ -25,7 +30,11 @@ function BeerPongPodiumRow({ entry }: { entry: BeerPongPodiumEntry }) {
       </div>
       <div className="hall-podium-copy">
         <h4>{entry.team.name}</h4>
-        <p>{entry.team.players.map((player) => player.displayName).join(" · ") || "Giocatori non disponibili"}</p>
+        <p>
+          {entry.team.players.length ? entry.team.players.map((player, index) => (
+            <span className="hall-player" key={index}>{player.displayName}</span>
+          )) : "Giocatori non disponibili"}
+        </p>
       </div>
     </article>
   );
@@ -48,21 +57,36 @@ function FantasyPodiumRow({ entry }: { entry: FantasyPodiumEntry }) {
   );
 }
 
-export function HallOfFamePage({ snapshots }: HallOfFamePageProps) {
+export function HallOfFamePage({ snapshots, failed, onRetry, sharedId, origin }: HallOfFamePageProps) {
+  const shared = snapshots?.find(item => item.id === sharedId);
+  const editions = shared && snapshots ? [shared, ...snapshots.filter(item => item !== shared)] : snapshots;
   return (
     <div className="hall-of-fame-page fade-in">
       <section className="glass-card hall-hero">
         <p className="eyebrow">Edizioni concluse</p>
-        <h2>Hall of Fame</h2>
+        <h2><span aria-hidden="true">🏆</span> Hall of Fame</h2>
         <p>Lo storico ufficiale dei podi Beer Pong e Fanta Beer Pong.</p>
       </section>
 
-      {snapshots.length === 0 ? (
+      {failed ? (
+        <section className="glass-card hall-empty" role="alert">
+          <h3>Impossibile aggiornare la Hall of Fame</h3>
+          <p>Controlla la connessione e riprova.</p>
+          <button type="button" className="btn-primary" onClick={onRetry}>Riprova</button>
+        </section>
+      ) : snapshots === null ? (
+        <section className="glass-card hall-empty" role="status">Caricamento dei podi…</section>
+      ) : snapshots.length === 0 ? (
         <section className="glass-card hall-empty">
           <h3>Nessuna edizione archiviata</h3>
           <p>La Hall of Fame verrà popolata alla conclusione di un'edizione.</p>
         </section>
-      ) : snapshots.map((snapshot) => (
+      ) : null}
+
+      {sharedId && snapshots?.length && !shared && !failed ? (
+        <p role="status">Edizione condivisa non disponibile. Qui trovi le altre edizioni.</p>
+      ) : null}
+      {editions?.map((snapshot) => (
         <section className="glass-card hall-edition-card" key={snapshot.id}>
           <div className="glass-card-header hall-edition-header">
             <div>
@@ -103,8 +127,10 @@ export function HallOfFamePage({ snapshots }: HallOfFamePageProps) {
               </div>
             </div>
           </div>
+          <HallShare edition={snapshot} origin={origin} />
         </section>
       ))}
     </div>
   );
 }
+

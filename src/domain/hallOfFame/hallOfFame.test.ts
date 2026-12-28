@@ -3,7 +3,8 @@ import type { FantasyRankingRow, Match, Team, TournamentSettings } from "../../t
 import {
   buildEditionRolloverCleanup,
   buildHallOfFameSnapshot,
-  buildNextEditionDraft
+  buildNextEditionDraft,
+  getEditionNumbers
 } from "./hallOfFame";
 import { getDefaultSettings } from "../../utils/tournament";
 
@@ -98,10 +99,11 @@ const completedMatches: Match[] = [
   })
 ];
 
+const picks = teams.map(team => ({ ...team, fantasyPoints: 0 }));
 const fantasyRanking: FantasyRankingRow[] = [
-  { ownerId: "u1", displayName: "Mario", points: 210, captainTeamId: "alpha", picks: teams },
-  { ownerId: "u2", displayName: "Anna", points: 180, captainTeamId: "beta", picks: teams.slice(0, 3) },
-  { ownerId: "u3", displayName: "Luca", points: 160, captainTeamId: "gamma", picks: teams.slice(1) }
+  { ownerId: "u1", displayName: "Mario", points: 210, captainTeamId: "alpha", picks },
+  { ownerId: "u2", displayName: "Anna", points: 180, captainTeamId: "beta", picks: picks.slice(0, 3) },
+  { ownerId: "u3", displayName: "Luca", points: 160, captainTeamId: "gamma", picks: picks.slice(1) }
 ];
 
 function completedCompetition(): TournamentSettings {
@@ -210,15 +212,30 @@ describe("buildHallOfFameSnapshot", () => {
   });
 });
 
+describe("getEditionNumbers", () => {
+  it("uses the current edition and supports earlier documents without a number", () => {
+    expect(getEditionNumbers({ ...completedCompetition(), editionNumber: 12 })).toEqual({ current: 12, next: 13 });
+    expect(getEditionNumbers(completedCompetition())).toEqual({ current: 10, next: 11 });
+    expect(getEditionNumbers({ ...completedCompetition(), id: "legacy" })).toEqual({ current: 10, next: 11 });
+    expect(getEditionNumbers(getDefaultSettings())).toBeNull();
+  });
+});
+
 describe("buildNextEditionDraft", () => {
   it("copies rules while clearing edition-specific data", () => {
-    const source = completedCompetition();
+    const source = {
+      ...completedCompetition(),
+      formatConfirmed: true,
+      qualificationScores: { alpha: 9 },
+      fantasyLockAtTimestamp: { seconds: 123 }
+    };
     const draft = buildNextEditionDraft(source, 11);
 
     expect(draft).toMatchObject({
       id: "",
       name: "11ª edizione",
       format: source.format,
+      formatConfirmed: false,
       matchMode: source.matchMode,
       groupsCount: source.groupsCount,
       cupsGroups: source.cupsGroups,
@@ -230,6 +247,8 @@ describe("buildNextEditionDraft", () => {
       competitionStartAt: null,
       competitionEndAt: null,
       fantasyLockAt: null,
+      fantasyLockAtTimestamp: null,
+      qualificationScores: {},
       teamIds: [],
       groupDrawAssignments: {},
       finalStageGenerated: false,

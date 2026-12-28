@@ -1,0 +1,32 @@
+.tournament-rules h2, .tournament-rules h4, .tournament-rules p { margin: 0; }
+.tournament-rules h3 { margin: 24px 0 14px; }
+.tournament-rules h4 { font-size: 1.05rem; }
+.tournament-rules p { margin-top: 6px; line-height: 1.5; }
+.rules-phases {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 18px;
+  padding: 20px;
+  margin: 0;
+  border-radius: 16px;
+  background: #093e46;
+  list-style: none;
+}
+.rules-phases li { counter-increment: phase; }
+.rules-phases li::before {
+  content: "FASE " counter(phase);
+  font-size: .75rem;
+  letter-spacing: .08em;
+  font-weight: 800;
+  color: #87e8da;
+}
+.rules-phases h4 { margin-top: 5px; color: white; }
+.rules-phases p { color: #e2f5f4; font-size: .94rem; }
+.tournament-rules .rules-ties {
+  padding: 14px 18px;
+  margin-top: 12px;
+  background: #fff4d9;
+  color: #674510;
+  border-radius: 12px;
+}
+.tournament-rules .help-section > span { background: #076f70; }
