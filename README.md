@@ -13,6 +13,7 @@
 <p align="center"><strong>Il torneo al tavolo, il Fanta sul telefono.</strong></p>
 
 <p align="center">
+  <a href="https://github.com/Luca-it15/fantabeerpong/wiki"><strong>Wiki del progetto</strong></a> ·
   <a href="#dentro-lapp">Dentro l’app</a> ·
   <a href="#torneo-e-tavoli-in-diretta">Torneo</a> ·
   <a href="CONTRIBUTING.md">Contribuisci</a> ·
