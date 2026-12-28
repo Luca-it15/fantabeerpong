@@ -13,6 +13,7 @@ Cerca tra le [issue](https://github.com/Luca-it15/fantabeerpong/issues) prima di
 
 Contribuisci con codice che hai il diritto di condividere alle condizioni della [licenza del progetto](LICENSE). Lascia fuori dal commit file `.env`, credenziali e dati dei tornei.
 
+
 ## Diventare collaboratore
 
 Puoi contribuire da un fork. Se vuoi collaborare con continuità, apri un'issue indicando su quali parti vorresti lavorare e, se li hai, i link a contributi precedenti. Il titolare della repository valuta la richiesta e, se accolta, invia l'invito tramite GitHub.

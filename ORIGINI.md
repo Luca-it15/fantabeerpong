@@ -1,7 +1,9 @@
 # Le origini del Fanta Beer Pong
 
-Il Fanta Beer Pong abbina un torneo di beer pong a una competizione fantasy. I partecipanti compongono una rosa scegliendo tra le squadre del torneo e ottengono punti in base ai loro risultati.
+Una sera eravamo a cena in un ristorante di Siena. Eravamo lì per accompagnare un nostro amico in trasferta e, tra un piatto e l’altro, abbiamo cominciato a parlare del torneo di beer pong che si sarebbe tenuto al **Caffe de la paix**. Ci siamo chiesti come renderlo più coinvolgente, anche per chi quella sera avrebbe seguito le partite da bordo tavolo.
 
-Salvo altre rivendicazioni, attribuiamo al bar **Caffe de la paix** l'origine sia del termine «Fanta Beer Pong» sia del gioco nella sua formula fantasy.
+E se ognuno potesse scegliere le sue squadre preferite e seguirle per tutto il torneo? Da quella domanda è venuta fuori l’idea del **Fanta Beer Pong**. A tavola abbiamo immaginato una formazione composta da squadre vere, un capitano e una classifica che cambiasse con i risultati delle partite. Così ogni incontro poteva contare anche per chi, in quel momento, aveva già posato la pallina.
 
-Chi desidera segnalare una diversa attribuzione o aggiungere testimonianze sulle origini può aprire una [issue](https://github.com/Luca-it15/fantabeerpong/issues) indicando le fonti disponibili.
+L’idea è nata a cena, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco nella sua formula fantasy.
+
+Chi ha ricordi da aggiungere o desidera segnalare una diversa attribuzione può aprire una [issue](https://github.com/Luca-it15/fantabeerpong/issues) indicando le fonti disponibili.

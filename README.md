@@ -8,7 +8,7 @@
 
 <p align="center">
   <a href="#dentro-lapp">Dentro l’app</a> ·
-  <a href="#setup-locale">Avvio locale</a> ·
+  <a href="#torneo-e-tavoli-in-diretta">Torneo</a> ·
   <a href="CONTRIBUTING.md">Contribuisci</a> ·
   <a href="ORIGINI.md">Origini</a>
 </p>
@@ -32,11 +32,29 @@ Iscrivi la tua coppia, segui le partite e schiera cinque squadre reali nella tua
 
 Le schermate mostrano l’interfaccia dell’app con dati dimostrativi.
 
+### Torneo e tavoli in diretta
+
+Il calendario mostra le partite in corso, i tavoli liberi e gli incontri conclusi.
+
+![Calendario del torneo con i tavoli occupati e le schede delle partite](screenshots/torneo.png)
+
+### Gestione dell’edizione
+
+Dal pannello admin si seguono le iscrizioni, si simulano le edizioni e si organizzano calendario e sorteggio.
+
+![Pannello di amministrazione con iscrizioni, simulazione e sorteggio](screenshots/gestione.png)
+
+### Inserimento dei risultati
+
+Chi gestisce il torneo può selezionare la squadra vincente e correggere un risultato già registrato.
+
+![Schede per salvare il risultato di una partita live e modificare quello di una partita conclusa](screenshots/risultati.png)
+
 ## Come è fatta
 
 - **Interfaccia** in React e TypeScript, con layout per desktop e smartphone e supporto all’installazione come web app.
 - **Regole del gioco** separate dall’interfaccia in `src/domain`, con logica per tornei, squadre, partite e formazione Fanta.
-- **Servizi** in `src/services` e operazioni server in `functions`, per collegare le schermate ai profili, al calendario e ai risultati.
+- **Servizi** in `src/services`, per collegare le schermate ai profili, al calendario e ai risultati.
 - **Build e test** con Vite e Vitest.
 
 ## Codice condiviso
