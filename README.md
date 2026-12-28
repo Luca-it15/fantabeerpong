@@ -13,7 +13,7 @@
   <a href="#le-origini-del-fanta-beer-pong">Origini</a>
 </p>
 
-Iscrivi la tua coppia, segui le partite e schiera cinque squadre reali nella tua formazione Fanta. Ogni risultato del torneo alimenta la classifica fantasy.
+Iscrivi la tua coppia, segui le partite e schiera cinque squadre reali nella tua formazione Fanta. Ogni risultato del torneo alimenta la classifica del Fanta.
 
 ## Le origini del Fanta Beer Pong
 
@@ -21,7 +21,7 @@ Eravamo a pranzo in un ristorante di Siena. Eravamo in trasferta con un nostro a
 
 E se ognuno potesse scegliere le sue squadre preferite e seguirle per tutto il torneo? Da quella domanda è venuta fuori l’idea del **Fanta Beer Pong**. A tavola abbiamo immaginato una formazione composta da squadre vere, un capitano e una classifica che cambiasse con i risultati delle partite. Così ogni incontro poteva contare anche per chi, in quel momento, aveva già posato la pallina.
 
-L’idea è nata a pranzo, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco nella sua formula fantasy.
+L’idea è nata a pranzo, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco.
 
 ## Dentro l’app
 

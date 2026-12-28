@@ -4,6 +4,6 @@ Eravamo a pranzo in un ristorante di Siena. Eravamo in trasferta con un nostro a
 
 E se ognuno potesse scegliere le sue squadre preferite e seguirle per tutto il torneo? Da quella domanda è venuta fuori l’idea del **Fanta Beer Pong**. A tavola abbiamo immaginato una formazione composta da squadre vere, un capitano e una classifica che cambiasse con i risultati delle partite. Così ogni incontro poteva contare anche per chi, in quel momento, aveva già posato la pallina.
 
-L’idea è nata a pranzo, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco nella sua formula fantasy.
+L’idea è nata a pranzo, pensando al torneo del Caffe de la paix. Salvo altre rivendicazioni, attribuiamo al bar l’origine sia del nome «Fanta Beer Pong» sia del gioco.
 
 Chi ha ricordi da aggiungere o desidera segnalare una diversa attribuzione può aprire una [issue](https://github.com/Luca-it15/fantabeerpong/issues) indicando le fonti disponibili.
