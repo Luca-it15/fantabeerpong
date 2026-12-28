@@ -4,6 +4,12 @@
 
 <h1 align="center">Fanta Beer Pong</h1>
 
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-Source%20Available%20%7C%20Non--Commercial-blue" alt="Source Available | Non-Commercial"></a>
+</p>
+
+> Il codice di Fanta Beer Pong è pubblicamente consultabile, modificabile e redistribuibile esclusivamente per finalità non commerciali. È vietata qualsiasi forma di monetizzazione diretta o indiretta, inclusa l'integrazione dell'app nelle quote di iscrizione o partecipazione ai tornei. [Leggi la licenza](LICENSE)
+
 <p align="center"><strong>Il torneo al tavolo, il Fanta sul telefono.</strong></p>
 
 <p align="center">
