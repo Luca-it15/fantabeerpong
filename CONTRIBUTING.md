@@ -6,6 +6,8 @@ Cerca tra le [issue](https://github.com/Luca-it15/fantabeerpong/issues) prima di
 
 ## Fare un fork e inviare modifiche
 
+Il branch `main` è protetto. Solo il titolare della repository, `@Luca-it15`, può fare push direttamente. Per integrare un contributo devi aprire una pull request verso `main` e ottenere la sua approvazione. Se aggiungi commit dopo la revisione, serve una nuova approvazione.
+
 1. Usa **Fork** su GitHub e clona il tuo fork.
 2. Crea un branch dedicato partendo da `main`.
 3. Descrivi come hai verificato la modifica. Per eseguire l'app completa serve l'ambiente di sviluppo locale del progetto.
